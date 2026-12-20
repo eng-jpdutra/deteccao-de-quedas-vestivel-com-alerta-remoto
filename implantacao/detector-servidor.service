@@ -1,0 +1,35 @@
+# Servico do systemd que mantem o servidor.py rodando na VPS: sobe no boot e
+# volta sozinho se cair. Instalado pelo instalar.sh em /etc/systemd/system/.
+#
+#   systemctl status detector-servidor      estado
+#   journalctl -u detector-servidor -f      o que o servidor mostra na tela
+#   systemctl restart detector-servidor     depois de atualizar o codigo
+
+[Unit]
+Description=Servidor do detector de quedas
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=detector
+Group=detector
+WorkingDirectory=/opt/detector/gateway
+# O historico e as mensagens usam a hora local do servidor: sem o fuso, sairiam em UTC.
+Environment=TZ=America/Sao_Paulo
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+# --https: o cookie de sessao so viaja por HTTPS.
+# --atras-de-proxy: o endereco de quem acessa vem do Caddy desta maquina.
+ExecStart=/opt/detector/venv/bin/python servidor.py --https --atras-de-proxy
+Restart=always
+RestartSec=3
+
+# O servico so escreve na propria pasta (banco, logs, cadastro).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/detector/gateway
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+   [diag] pico=7037 mg | impacto=SIM | imobilidade=OK -> ALTA
+>>> QUEDA (alta confianca)! Aperte o botao p/ limpar.
+*** Prototipo de deteccao de quedas - inicio ***
+Endereco BT local: 43:01:2C:00:1F:AC 
+Interrupcao LOW-G (queda-livre) armada no P13_1 (INT1).
+Interrupcao HIGH-G (impacto) armada no P13_1 (INT1).
+Conectado. Conn ID 32768

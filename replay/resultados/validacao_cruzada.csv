@@ -1,0 +1,7 @@
+avaliacao,nivel_minimo,VP,FN,FP,VN,sensibilidade,sens_ic95,especificidade,espec_ic95
+holdout,1,820,78,311,978,0.913,0.893-0.930,0.759,0.735-0.781
+holdout,2,810,88,6,1283,0.902,0.881-0.920,0.995,0.990-0.998
+validacao cruzada (um voluntario de fora),1,1593,205,572,2135,0.886,0.870-0.900,0.789,0.773-0.804
+validacao cruzada (um voluntario de fora),2,1582,216,13,2694,0.88,0.864-0.894,0.995,0.992-0.997
+"validacao cruzada, so voluntarios pares",1,817,81,305,984,0.91,0.889-0.927,0.763,0.739-0.786
+"validacao cruzada, so voluntarios pares",2,809,89,7,1282,0.901,0.880-0.919,0.995,0.989-0.997

@@ -1,0 +1,8 @@
+# Bibliotecas do replay sobre o SisFall, nas versoes usadas no trabalho.
+# O ziglang traz um compilador C, usado para compilar o nucleo do firmware para o PC.
+#
+#   pip install -r replay/requirements.txt
+
+numpy==2.5.2
+matplotlib==3.11.2
+ziglang==0.16.0

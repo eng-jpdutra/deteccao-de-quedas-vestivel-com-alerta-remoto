@@ -1,0 +1,2401 @@
+<!DOCTYPE html>
+<!--
+  Painel do cuidador, servido pelo gateway.py (local) e pelo servidor.py (VPS).
+
+  O QUE FAZ: mostra se esta tudo bem com a pessoa monitorada e com o sistema.
+  No alto, uma faixa fixa com o estado agora (fica vermelha e pulsa num alerta,
+  em qualquer aba); aberta com um clique, ela mostra as partes do sistema, um
+  bloco para cada (computador da casa, detector, sensor, movimento, Telegram), e
+  uma miniatura que refaz, com os mesmos textos, o que a tela E-INK da placa
+  mostra (firmware/src/tela.c), para o cuidador saber o que a pessoa esta lendo. Abaixo, tres abas. Paciente: um cartao com quem e monitorado
+  (foto, nome e a ficha em duas colunas: saude, remedios e alergias | endereco,
+  como entrar na casa e observacoes, cada item com o seu icone) e, embaixo, o dos
+  contatos: os cuidadores, com o rosto e o botao de ligar de cada um e, durante
+  um alerta, o resultado do aviso para cada um. Historico: a linha do tempo dos alertas em
+  linguagem simples e a conversa: o que o bot mandou no Telegram e o que os
+  cuidadores responderam. Tecnico: o log do gateway e da placa, usado na bancada e
+  nas medicoes (os tempos de envio de cada alerta ficam no banco e na linha do tempo). Com os alertas
+  ligados no cabecalho, um alerta sem cuidador ciente toca um som e gera uma
+  notificacao do sistema, para quem deixa o painel aberto num computador. Consulta
+  /api/estado a cada 2 s e /api/log a cada 1 s.
+
+  POR QUE EXISTE: o Telegram avisa, mas nao da uma visao do conjunto. O painel
+  responde de relance "esta tudo bem?" e, quando nao esta, diz o que falhou e
+  poe o telefone de cada cuidador a um toque. O cuidador nao precisa ver log nem
+  milissegundos: isso fica na aba Tecnico.
+
+  Tudo fica neste arquivo, sem bibliotecas de fora: a politica de seguranca do
+  gateway (CSP) so aceita conteudo do proprio endereco.
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Detector de quedas</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%231b7f4b'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' transform='translate(3 3) scale(.75)'%3E%3Ccircle cx='5' cy='15.5' r='2.3'/%3E%3Cpath d='M8.5 17h8.5l3.5 1.8'/%3E%3Cpath d='M2.5 21h19'/%3E%3Cpath d='M12 5v4'/%3E%3Cpath d='M7 7.5l2 2.6'/%3E%3Cpath d='M17 7.5l-2 2.6'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+  :root {
+    --fundo: #f4f5f7; --cartao: #ffffff; --texto: #17202a; --suave: #5f6b7a; --borda: #e3e6ea;
+    --linha: #eef0f3; --campo: #cbd2d9;
+    --ok: #1b7f4b; --ok-claro: #e8f5ee; --ok-borda: #b9e0c9;
+    --atencao: #a15c00; --atencao-claro: #fff4e0; --atencao-borda: #f3d29b;
+    --queda: #c62828; --queda-claro: #fdecec; --queda-texto: #c62828; --ok-forte: #1b7f4b;
+    --parado: #52606d; --parado-claro: #eef0f3;
+    --pilula-1: #fdf0d5; --pilula-1-texto: #8a5100;
+    --pilula-2: #fde2e2; --pilula-2-texto: #a61b1b;
+    --pilula-3: #7f1d1d; --pilula-3-texto: #ffffff;
+    --log-fundo: #0f172a; --log-texto: #e2e8f0; --log-hora: #64748b; --log-placa: #93c5fd;
+    --log-alerta: #fca5a5; --log-aviso: #fcd34d;
+    --sombra: 0 1px 2px rgb(16 24 40 / 0.05), 0 2px 8px rgb(16 24 40 / 0.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fundo: #0b0f14; --cartao: #151b23; --texto: #e5e7eb; --suave: #9aa5b1; --borda: #263040;
+      --linha: #1b222c; --campo: #3e4c59;
+      --ok: #3fb27a; --ok-claro: #12261c; --ok-borda: #1f4d35;
+      --atencao: #f0a43a; --atencao-claro: #2a1f0c; --atencao-borda: #5a4012;
+      --queda: #b02525; --queda-claro: #3a1414; --queda-texto: #f87171; --ok-forte: #1d6b43;
+      --parado: #9aa5b1; --parado-claro: #1b222c;
+      --pilula-1: #3d2c08; --pilula-1-texto: #fcd34d;
+      --pilula-2: #4a1414; --pilula-2-texto: #fca5a5;
+      --sombra: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }  /* senao o display dos elementos venceria o hidden */
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0;
+         background: var(--fundo); color: var(--texto); line-height: 1.45; }
+  main { max-width: 1600px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 1.2rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 0; }
+  p { margin: 0; }
+  svg { flex: none; }
+
+  /* --- Cabeçalho --- */
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+           flex-wrap: wrap; margin-bottom: 18px; }
+  .marca { display: flex; align-items: center; gap: 10px; }
+  .marca-icone { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
+                 background: #1b7f4b; color: #fff; }
+  .subtitulo { color: var(--suave); font-size: 0.85rem; }
+  .cabecalho-dir { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .etiqueta { font-size: 0.78rem; color: var(--suave); border: 1px solid var(--borda); border-radius: 999px;
+              padding: 3px 10px; background: var(--cartao); }
+  #atualizado { font-size: 0.78rem; color: var(--suave); }
+  /* Som e notificação: cinza desligado, verde ligado, laranja quando o navegador
+   * ainda espera um clique para liberar o som. */
+  #alertas { display: inline-flex; align-items: center; gap: 6px; color: var(--suave); }
+  #alertas[hidden] { display: none; }  /* enquanto o convite abaixo do cabeçalho faz o papel dele */
+  #alertas.ligado { color: var(--ok); border-color: var(--ok-borda); }
+  #alertas.pendente { color: var(--atencao); border-color: var(--atencao-borda); background: var(--atencao-claro);
+                      font-weight: 650; }
+  #estado.queda #silenciar { background: transparent; color: #fff; border-color: rgb(255 255 255 / 0.6); }
+  #estado.queda #silenciar:hover { border-color: #fff; }
+
+  /* --- Quadro principal: a pessoa e a situação juntas --- */
+  #estado { --cor: var(--parado); }
+  #estado.ok { --cor: var(--ok); }
+  #estado.atencao { --cor: var(--atencao); }
+  #estado.parado { --cor: var(--parado); }
+  /* Alerta: só a faixa fica vermelha e pulsa, em qualquer aba. Os cartões da
+   * pessoa e dos contatos ficam como estão, para a ficha e os telefones serem
+   * lidos com calma; só o contorno da foto acompanha a cor do estado. */
+  #estado.queda { --cor: #fff; }
+  #estado.queda .retrato { border-color: var(--queda); }
+  @keyframes pulso {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(198 40 40 / 0.55); }
+    50% { box-shadow: 0 0 0 12px rgb(198 40 40 / 0); }
+  }
+  @media (prefers-reduced-motion: reduce) { #estado.queda .faixa-estado { animation: none; } }
+
+  /* Três abas, com a faixa do estado fixa acima delas:
+   * - Paciente: quem é monitorado (foto, nome, a saúde em destaque e a ficha) e
+   *   os cuidadores, cada um com o botão de ligar;
+   * - Histórico: a linha do tempo dos alertas e a conversa com os cuidadores (as
+   *   partes do sistema e a tela do detector ficam na faixa, que abre e fecha);
+   * - Técnico: os tempos de envio e o log, da bancada e das medições.
+   * Os cartões ficam em duas colunas em telas largas, um embaixo do outro nas
+   * estreitas. */
+  #estado { display: grid; gap: 16px; }
+  .painel-aba { display: grid; gap: 16px; min-width: 0; }
+  .painel-aba[hidden] { display: none; }
+  .painel-aba .inferior { margin-top: 0; }
+  .grade, .pilha { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  @media (min-width: 900px) {
+    .grade { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  }
+  .cartao-estado { min-width: 0; margin: 0; padding: 20px 24px; background: var(--cartao);
+                   border: 1px solid var(--borda); border-radius: 12px; box-shadow: var(--sombra); }
+  .topo-pessoa { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 0 18px; align-items: start; }
+  .topo-situacao { display: grid; gap: 12px; align-content: start; }
+  #estado.sem-pessoa .topo-pessoa { display: none; }
+  /* A miniatura da tela fica no meio do cartão, com no máximo 300 px: a tela de
+   * verdade é pequena. */
+  .tela-mini .moldura-eink { width: min(100%, 300px); }
+  #estado .tela-mini { justify-items: center; align-content: center; text-align: center; }
+
+  /* Faixa do estado: uma linha, sempre à vista. Um clique nela (ou em "Detalhes")
+   * abre e fecha as partes do sistema e a tela do detector. */
+  .faixa-estado { border-radius: 12px; border: 1px solid var(--borda); background: var(--cartao);
+                  box-shadow: var(--sombra); }
+  .faixa-linha { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 20px;
+                 cursor: pointer; }
+  .faixa-abrir { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--suave);
+                 background: transparent; }
+  .faixa-abrir svg { transition: transform 0.2s; }
+  .faixa-abrir[aria-expanded="true"] svg { transform: rotate(180deg); }
+  #estado.queda .faixa-abrir { color: #fff; border-color: rgb(255 255 255 / 0.6); }
+  .faixa-detalhes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 18px 20px 20px;
+                    border-top: 1px solid var(--borda); }
+  .faixa-detalhes[hidden] { display: none; }
+  #estado.atencao .faixa-detalhes { border-top-color: var(--atencao-borda); }
+  #estado.queda .faixa-detalhes { border-top-color: rgb(255 255 255 / 0.3); }
+  @media (min-width: 900px) {
+    .faixa-detalhes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  }
+  @media (prefers-reduced-motion: reduce) { .faixa-abrir svg { transition: none; } }
+  #estado.atencao .faixa-estado { background: var(--atencao-claro); border-color: var(--atencao-borda); }
+  #estado.parado .faixa-estado { background: var(--parado-claro); }
+  #estado.queda .faixa-estado { background: var(--queda); border-color: var(--queda); color: #fff;
+                                animation: pulso 1.6s ease-in-out infinite; }
+  #faixa-icone { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none;
+                 background: var(--cor); color: var(--cartao); }
+  #faixa-icone svg { width: 16px; height: 16px; }
+  #estado.queda #faixa-icone { background: #fff; color: var(--queda); }
+  #estado.atencao #faixa-icone { color: var(--atencao-claro); }
+  #estado.parado #faixa-icone { color: var(--parado-claro); }
+  .faixa-texto { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto; }
+  #faixa-titulo { font-size: 1.1rem; font-weight: 750; color: var(--cor); }
+  #faixa-detalhe { font-size: 0.92rem; }
+  #faixa-detalhe:empty { display: none; }
+  #faixa-sinal { font-size: 0.82rem; color: var(--suave); }
+  #estado.queda #faixa-sinal { color: rgb(255 255 255 / 0.85); }
+
+  /* Abas: o nome da aba aberta sublinhado. */
+  .abas { display: flex; gap: 4px; box-shadow: inset 0 -1px var(--borda); overflow-x: auto; overflow-y: hidden; }
+  .aba { flex: none; border: 0; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0;
+         background: transparent; padding: 10px 16px; font-weight: 600; color: var(--suave); }
+  .aba:hover { color: var(--texto); background: var(--linha); }
+  .aba[aria-selected="true"] { color: var(--texto); border-bottom-color: var(--ok-forte); }
+  /* Rótulo pequeno no alto de cada bloco. */
+  .rotulo { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+            color: var(--suave); }
+  #estado.queda .faixa-estado .rotulo { color: rgb(255 255 255 / 0.88); }
+  /* Moldura 3x4, como foto de documento: a cabeça não é cortada. Uma foto de outro
+   * formato é recortada puxando para cima, onde costuma estar o rosto. */
+  .retrato { flex: none; width: 120px; height: 160px; border-radius: 14px; overflow: hidden;
+             border: 3px solid var(--cor); background: var(--linha); }
+  #foto { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; display: block; }
+  #sem-foto { width: 100%; height: 100%; display: grid; place-items: center; color: var(--suave);
+              font-size: 2.2rem; font-weight: 700; }
+  .pessoa-texto { display: grid; gap: 14px; min-width: 0; }
+  .linha-nome { display: flex; align-items: center; gap: 4px; }
+  /* Ficha: um item por linha, com o ícone do assunto. Só aparece o que foi
+   * preenchido. O nome do assunto fica para o leitor de tela e no "title". */
+  .ficha { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .ficha:empty { display: none; }
+  /* Pessoa: foto, e ao lado o nome e a ficha em duas colunas (saúde e remédios |
+   * casa e observações), uma embaixo da outra em telas estreitas. */
+  .pessoa-info { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+  @media (min-width: 900px) {
+    .pessoa-info { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 24px; }
+    .topo-pessoa { grid-template-columns: 150px minmax(0, 1fr); gap: 0 24px; }
+    .topo-pessoa .retrato { width: 150px; height: 200px; }
+  }
+  .ficha-casa { display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--linha); }
+  .ficha-saude[hidden], .ficha-casa[hidden] { display: none; }
+  /* Contatos: um cuidador ao lado do outro, quantos couberem. */
+  /* Contatos: um bloco para cada cuidador, lado a lado, quantos couberem. */
+  #lista-cuidadores { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+  /* O lápis de cada cuidador, no canto do cartão dele. */
+  #lista-cuidadores > .cuidador { position: relative; }
+  .lapis-cuidador { position: absolute; top: 8px; right: 8px; }
+  #lista-cuidadores .cuidador-texto { padding-right: 22px; }
+  #lista-cuidadores > .cuidador { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center;
+                                  gap: 14px; padding: 16px; border: 1px solid var(--borda); border-radius: 12px;
+                                  background: var(--fundo); }
+  .bloco-cuidadores .avatar { width: 64px; height: 64px; font-size: 1.15rem; }
+  .bloco-cuidadores .selo { width: 22px; height: 22px; right: -2px; bottom: -2px; }
+  .bloco-cuidadores .cuidador-nome { font-size: 1.05rem; }
+  .bloco-cuidadores .cuidador-texto { gap: 2px; }
+  #lista-cuidadores .ligar-cuidador { grid-column: 1 / -1; margin-left: 0; justify-content: center;
+                                      padding: 9px 12px; font-size: 0.95rem; }
+  /* Saúde, remédios e alergias juntos, num quadro: é o que quem socorre precisa
+   * saber primeiro. */
+  .ficha-saude { display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--linha); }
+  /* Cada item: o ícone, o nome do assunto e o valor embaixo. */
+  .ficha > li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start;
+                font-size: 0.95rem; line-height: 1.35; }
+  .ficha-corpo { display: grid; gap: 4px; min-width: 0; }
+  .ficha-rotulo { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+                  color: var(--suave); }
+  .ficha-valor { white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* Condições e alergias: uma etiqueta para cada uma; as alergias em vermelho. */
+  .marcadores { display: flex; flex-wrap: wrap; gap: 6px; }
+  .marcador { padding: 2px 10px; border-radius: 999px; background: var(--cartao); border: 1px solid var(--borda);
+              font-size: 0.9rem; font-weight: 600; }
+  .alergias .marcador { background: var(--queda-claro); border-color: var(--queda); color: var(--queda-texto); }
+  /* Remédios: um por linha, com o horário (o que veio entre parênteses) em destaque. */
+  .remedios { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .remedios li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+  .remedio-nome { font-weight: 600; }
+  .remedio-hora { font-size: 0.78rem; font-weight: 650; padding: 1px 8px; border-radius: 999px;
+                  background: var(--ok-claro); color: var(--ok); }
+  .mapa { font-size: 0.85rem; font-weight: 650; color: var(--ok); text-decoration: none; white-space: nowrap; }
+  .mapa:hover { text-decoration: underline; }
+  .ficha-icone { color: var(--suave); display: grid; place-items: center; height: 1.35em; }
+  .ficha > li.alergias .ficha-icone { color: var(--queda-texto); }
+  .so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+               white-space: nowrap; }
+  /* Editar o cadastro é raro: um lápis discreto ao lado do nome. */
+  #editar, .lapis { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 8px;
+                    border-color: transparent; background: transparent; color: var(--suave); }
+  #editar:hover, .lapis:hover { border-color: var(--borda); color: var(--texto); }
+
+  /* Cuidadores, um embaixo do outro, cada um com o rosto e uma linha com a
+   * situação. Num alerta, o rosto ganha um selo: enviado (verde), ciente (verde,
+   * dois tracinhos), enviando (laranja) ou não recebeu (vermelho). */
+  .bloco-titulo { display: flex; align-items: center; justify-content: flex-start; gap: 6px;
+                  margin: -6px 0 8px; }
+  #lista-cuidadores { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .cuidador { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .avatar { position: relative; width: 34px; height: 34px; border-radius: 50%; flex: none; display: grid;
+            place-items: center; background: var(--linha); color: var(--suave); font-size: 0.75rem; font-weight: 700; }
+  .avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; object-position: 50% 20%; display: block; }
+  .avatar.pequeno { width: 20px; height: 20px; font-size: 0.55rem; }
+  .avatar.medio { width: 28px; height: 28px; font-size: 0.65rem; }
+  .avatar.grande { width: 48px; height: 48px; font-size: 0.95rem; }
+  .selo { position: absolute; right: -4px; bottom: -4px; width: 18px; height: 18px; border-radius: 50%;
+          display: grid; place-items: center; color: #fff; border: 2px solid var(--cartao); }
+  .selo.enviado, .selo.ciente { background: var(--ok); }
+  .selo.enviando { background: var(--atencao); }
+  .selo.falhou { background: var(--queda); }
+  .cuidador-texto { display: grid; line-height: 1.2; min-width: 0; }
+  .cuidador-nome { font-size: 0.95rem; font-weight: 600; overflow-wrap: anywhere; }
+  .cuidador-estado { font-size: 0.82rem; color: var(--suave); }
+  .cuidador-estado.falhou { color: var(--queda-texto); font-weight: 650; }
+  .cuidador-estado.canal { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+  .cuidador-estado.canal svg { display: block; flex: none; }
+  /* Ligar para o cuidador: no celular, o toque abre a discagem; no computador, o
+   * numero fica a vista para discar de outro aparelho. */
+  .ligar-cuidador { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 8px;
+                    padding: 7px 12px; border-radius: 10px; background: var(--ok-forte); color: #fff;
+                    text-decoration: none; font-weight: 650; font-size: 0.88rem; white-space: nowrap; }
+  .ligar-cuidador:hover { filter: brightness(1.08); }
+  .ligar-cuidador svg { width: 16px; height: 16px; }
+  #pessoa-nome { font-size: 1.45rem; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+
+  /* Partes do sistema: um bloco para cada uma, com o ícone, o nome e a situação.
+   * A que falha fica com a borda e o texto em vermelho e diz o problema. */
+  /* Blocos do mesmo tamanho, quantos couberem no espaço da faixa (um, dois ou
+   * três por linha); a última linha, se incompleta, fica no meio. */
+  .topo-situacao { container-type: inline-size; }
+  .partes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center;
+            gap: 10px; }
+  .partes > .parte { flex: 0 0 100%; min-width: 0; }
+  @container (min-width: 460px) { .partes > .parte { flex-basis: calc((100% - 10px) / 2); } }
+  @container (min-width: 700px) { .partes > .parte { flex-basis: calc((100% - 20px) / 3); } }
+  .parte { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 2px 12px; align-items: center;
+           padding: 12px 14px; border: 1px solid var(--borda); border-radius: 12px; background: var(--fundo); }
+  .parte-icone { grid-row: 1 / span 2; width: 40px; height: 40px; border-radius: 10px; display: grid;
+                 place-items: center; background: var(--ok-claro); color: var(--ok); }
+  .parte-nome { font-weight: 650; font-size: 0.95rem; line-height: 1.2; }
+  .parte-situacao { font-size: 0.82rem; color: var(--suave); line-height: 1.3; }
+  .parte.ruim { border-color: var(--queda); }
+  .parte.aviso { border-color: var(--atencao); }
+  .parte.aviso .parte-icone { background: var(--atencao); color: #fff; }
+  .parte.aviso .parte-situacao { color: var(--atencao); font-weight: 650; }
+  #estado.queda .parte.aviso { border-color: #fff; }
+  #estado.queda .parte.aviso .parte-icone { background: #fff; color: var(--atencao); }
+  #estado.queda .parte.aviso .parte-situacao { color: #fff; }
+  .parte.ruim .parte-icone { background: var(--queda); color: #fff; }
+  .parte.ruim .parte-situacao { color: var(--queda-texto); font-weight: 650; }
+  #estado.atencao .parte { background: rgb(255 255 255 / 0.6); }
+  #estado.queda .parte { background: rgb(255 255 255 / 0.1); border-color: rgb(255 255 255 / 0.3); }
+  #estado.queda .parte-icone { background: rgb(255 255 255 / 0.18); color: #fff; }
+  #estado.queda .parte-situacao { color: rgb(255 255 255 / 0.85); }
+  #estado.queda .parte.ruim { border-color: #fff; }
+  #estado.queda .parte.ruim .parte-icone { background: #fff; color: var(--queda); }
+  #estado.queda .parte.ruim .parte-situacao { color: #fff; }
+
+
+  /* --- Linha do tempo e conversa: lado a lado em telas largas --- */
+  .inferior { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 20px; align-items: start; }
+  @media (min-width: 1200px) {  /* os dois cartões terminam na mesma altura */
+    .inferior { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
+  }
+  /* Na aba Histórico, em telas largas, a página cabe na janela: a linha do tempo e a
+   * conversa ocupam a altura que sobra e rolam por dentro, sem a barra de rolagem
+   * da página. Com a faixa aberta numa janela baixa, a página volta a rolar, para
+   * os dois cartões não ficarem pequenos demais. */
+  @media (min-width: 1200px) {
+    body[data-aba="historico"] main { height: 100vh; height: 100dvh; box-sizing: border-box; padding-bottom: 16px;
+                                    display: flex; flex-direction: column; }
+    body[data-aba="historico"] #estado { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+    body[data-aba="historico"] #estado > :not(#aba-historico) { flex: none; }  /* a faixa e as abas não encolhem */
+    body[data-aba="historico"] #aba-historico { flex: 1 1 auto; min-height: 360px; display: flex; flex-direction: column; }
+    body[data-aba="historico"] #aba-historico .inferior { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+    body[data-aba="historico"] #painel-linha, body[data-aba="historico"] #painel-conversa { min-height: 0; }
+    body[data-aba="historico"] #linha-do-tempo { flex: 1 1 auto; min-height: 0; overflow: auto; }
+    body[data-aba="historico"] .conversa { flex: 1 1 auto; min-height: 0; max-height: none; }
+  }
+  .cartao > .cabecalho h2 { display: flex; align-items: center; gap: 8px; }
+
+  .contador { font-size: 0.75rem; font-weight: 600; color: var(--suave); background: var(--linha);
+              border-radius: 999px; padding: 1px 8px; }
+
+  .cartao { background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px;
+            box-shadow: var(--sombra); display: flex; flex-direction: column; min-width: 0; }
+
+  /* --- Tela do detector: imitação do E-INK de 264 x 176 pixels da placa ---
+   * O papel fica claro também no modo escuro, como o E-INK de verdade. As
+   * medidas são as da tela.c, em proporção: a faixa do título vai de 0 a 55 px,
+   * o corpo de 62 a 122 e o rodapé de 128 ao fim; as fontes têm 32, 20 e 16 px. */
+  .tela-mini { margin: 0; display: grid; gap: 8px; }
+  .moldura-eink { padding: 10px 10px 16px; border-radius: 12px;
+                  background: #2b3038; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); }
+  .eink { position: relative; aspect-ratio: 264 / 176; container-type: inline-size; overflow: hidden;
+          background: #eeede8; color: #111; border-radius: 3px;
+          font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-weight: 700; }
+  .eink-area { position: absolute; left: 2.27%; right: 2.27%; display: flex; align-items: center;
+               justify-content: center; text-align: center; line-height: 1.15; overflow-wrap: anywhere; }
+  #eink-titulo { top: 0; height: 31.8%; font-size: 12.1cqw; white-space: nowrap; }
+  #eink-titulo.menor { font-size: 9.1cqw; }
+  #eink-titulo > span { flex: none; }  /* sem encolher: a largura medida é a do texto */
+  #eink-corpo { top: 35.2%; height: 34.6%; font-size: 7.6cqw; }
+  #eink-rodape { top: 72.7%; bottom: 0; font-size: 6.1cqw; white-space: pre-line; }  /* quebra como na placa */
+  /* Sem alerta: título sobre uma linha fina. Com alerta: faixa preta, letra branca. */
+  .eink:not(.alerta) #eink-titulo { border-bottom: max(1px, 0.38cqw) solid #111; }
+  .eink.alerta::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 31.8%;
+                         background: #111; }
+  .eink.alerta #eink-titulo { color: #eeede8; }
+  /* O E-INK pisca preto e branco ao trocar de imagem (atualização em 4 estágios). */
+  .eink.trocando { animation: trocar-eink 0.9s steps(1) 1; }
+  @keyframes trocar-eink {
+    0% { filter: invert(1); } 25% { filter: none; } 50% { filter: invert(1); } 75%, 100% { filter: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .eink.trocando { animation: none; } }
+  .eink.antiga { opacity: 0.55; }
+  .tela-mini figcaption { font-size: 0.8rem; }
+  .tela-mini figcaption:not(:has(:not([hidden]))) { display: none; }
+  #tela-aviso { font-weight: 650; color: var(--atencao); }
+  #estado.queda #tela-aviso { color: rgb(255 255 255 / 0.9); }
+
+  /* --- Linha do tempo --- */
+  #linha-do-tempo { padding: 6px 20px 14px; }
+  .dia { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+         color: var(--suave); padding: 16px 0 6px; }
+  .evento { display: grid; grid-template-columns: 54px 20px 1fr; gap: 0 10px; padding: 6px 0; }
+  .evento-hora { font-weight: 650; font-variant-numeric: tabular-nums; padding-top: 1px; }
+  .trilho { position: relative; display: flex; justify-content: center; }
+  .trilho::after { content: ""; position: absolute; top: 22px; bottom: -8px; width: 2px; background: var(--linha); }
+  .evento:last-child .trilho::after { display: none; }
+  .ponto { width: 14px; height: 14px; border-radius: 50%; margin-top: 4px; background: var(--atencao);
+           box-shadow: 0 0 0 3px var(--cartao); position: relative; z-index: 1; }
+  .ponto.nivel-1 { background: var(--atencao); }  /* vence a cor clara da pílula de mesmo nome */
+  .ponto.nivel-2 { background: var(--queda); }
+  .ponto.nivel-3 { background: var(--pilula-3); }
+  .evento-titulo { font-weight: 650; }
+  .evento-titulo .pilula { margin-left: 6px; vertical-align: 1px; }
+  .evento-linha { color: var(--suave); font-size: 0.9rem; }
+  .evento-linha.aberta { color: var(--queda-texto); font-weight: 650; }
+  .evento-linha.reinicio { color: var(--atencao); font-weight: 600; }
+  .vazio { display: grid; place-content: center; justify-items: center; gap: 8px; min-height: 180px;
+           color: var(--suave); text-align: center; padding: 24px; }
+
+  /* --- Conversa: as mensagens do bot à esquerda, as dos cuidadores à direita,
+   * e os toques no "Estou ciente" no meio, como avisos. --- */
+  .conversa-nota { color: var(--suave); font-size: 0.82rem; padding: 12px 20px 10px;
+                   border-bottom: 1px solid var(--linha); }
+  /* Uma aba por cuidador, com o rosto, e "Todos": a conversa de cada um separada. */
+  .conversa-abas { flex: none; display: flex; gap: 6px; padding: 10px 20px; overflow-x: auto;
+                   border-bottom: 1px solid var(--linha); }
+  .conversa-abas[hidden] { display: none; }
+  .conversa-aba { flex: none; display: inline-flex; align-items: center; gap: 6px; border-radius: 999px;
+                  padding: 4px 12px; font-weight: 600; color: var(--suave); }
+  .conversa-aba.com-rosto { padding-left: 4px; }
+  .conversa-aba[aria-selected="true"] { background: var(--ok-claro); border-color: var(--ok-borda); color: var(--ok); }
+  .conversa { padding: 4px 20px 16px; max-height: 620px; overflow: auto; display: flex; flex-direction: column; }
+  .conversa .dia { text-align: center; }
+  .msg { display: flex; align-items: flex-end; gap: 8px; margin: 4px 0; max-width: min(640px, 88%); }
+  .msg.cuidador { align-self: flex-end; flex-direction: row-reverse; }
+  .balao { border-radius: 14px; padding: 8px 12px; background: var(--linha); min-width: 0; }
+  .msg.bot .balao { border-bottom-left-radius: 4px; }
+  .msg.cuidador .balao { background: var(--ok-claro); border-bottom-right-radius: 4px; }
+  .balao-quem { font-size: 0.75rem; font-weight: 700; color: var(--suave); }
+  .balao-texto { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .balao-foto { display: inline-block; font-size: 0.75rem; font-weight: 650; color: var(--suave);
+                border: 1px solid var(--borda); border-radius: 999px; padding: 0 8px; margin-bottom: 4px; }
+  .balao-rodape { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 4px;
+                  font-size: 0.75rem; color: var(--suave); }
+  .entrega { display: inline-flex; align-items: center; gap: 4px; }
+  .entrega.falhou { color: var(--queda-texto); font-weight: 650; }
+  .entrega.enviando { color: var(--atencao); }
+  .entrega.enviado svg { color: var(--ok); }
+  .bot-icone { width: 28px; height: 28px; border-radius: 50%; flex: none; display: grid; place-items: center;
+               background: #1b7f4b; color: #fff; }
+  .toque { align-self: center; font-size: 0.8rem; color: var(--ok); font-weight: 650; margin: 8px 0;
+           background: var(--ok-claro); border-radius: 999px; padding: 3px 12px; text-align: center; }
+  .toque.recusado { color: var(--suave); background: var(--linha); font-weight: 500; }
+
+  /* Janela dos cuidadores: uma linha por chat, com a foto ao lado. */
+  .campo-cuidador { display: grid; grid-template-columns: 48px 1fr; gap: 8px 12px; align-items: start;
+                    padding: 12px 0 0; margin: 0; min-width: 0; border: 0; border-top: 1px solid var(--borda); }
+  dialog label.marcar { display: flex; align-items: center; }
+  .campo-cuidador .campos { display: grid; gap: 8px; min-width: 0; }
+  .campo-cuidador .chat { font-size: 0.75rem; color: var(--suave); }
+  .campo-cuidador input[type=file] { font-size: 0.8rem; max-width: 100%; }
+  #erro-cuidadores { color: var(--queda-texto); font-weight: 600; min-height: 1.2em; }
+  button.remover-cuidador, button.foto-telegram { justify-self: start; }
+  button.remover-cuidador { color: var(--queda-texto); }
+
+  /* Pedidos feitos pelo bot: em destaque no alto dos contatos, até alguém aceitar
+   * ou recusar. Embaixo, como a pessoa pede. */
+  #pedidos { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
+  #pedidos[hidden] { display: none; }
+  .pedido { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px;
+            border: 1px dashed var(--ok); border-radius: 12px; background: var(--ok-claro); }
+  .pedido .cuidador-texto { flex: 1 1 200px; }
+  .pedido .cuidador-estado.falhou { color: var(--queda-texto); }
+  .pedido .acoes { margin-left: auto; }
+  /* Adicionar contato: no canto do cartão, abre o QR code do bot. */
+  #adicionar-contato { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  #adicionar-contato[hidden] { display: none; }
+  /* QR code do bot: grande, em fundo branco (o leitor do celular precisa do
+   * contraste), para entrar apontando a câmera para a tela. */
+  #dialogo-qr form { justify-items: center; text-align: center; }
+  #qr-imagem { width: min(320px, 70vw); height: auto; background: #fff; padding: 12px; border-radius: 12px;
+               border: 1px solid var(--borda); }
+  #qr-link { font-weight: 650; color: var(--ok); }
+
+  /* --- Aba técnica: histórico com os tempos e log --- */
+  .cabecalho { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+               flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--borda); }
+  .rolagem { height: 460px; overflow: auto; }
+  /* Na aba Técnico, o log acompanha a altura da janela, perto de metade dela; o
+   * resto da página fica livre. */
+  #painel-log #log { height: max(300px, 48vh); }
+  @media (min-width: 900px) { #painel-log { width: 70%; justify-self: center; } }  /* 70% da largura, no meio */
+
+  .pilula { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 2px 8px;
+            border-radius: 999px; white-space: nowrap; }
+  .nivel-1 { background: var(--pilula-1); color: var(--pilula-1-texto); }
+  .nivel-2 { background: var(--pilula-2); color: var(--pilula-2-texto); }
+  .nivel-3 { background: var(--pilula-3); color: var(--pilula-3-texto); }
+
+  #log { background: var(--log-fundo); color: var(--log-texto); margin: 0; padding: 10px 14px;
+         font: 0.78rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+         border-radius: 0 0 12px 12px; }
+  #log .h { color: var(--log-hora); }
+  #log .placa { color: var(--log-placa); }
+  #log .alerta { color: var(--log-alerta); font-weight: 700; }
+  #log .aviso { color: var(--log-aviso); }
+  .log-acoes { display: flex; align-items: center; gap: 12px; }
+
+  /* Convite para ligar os alertas: logo abaixo do cabeçalho, ao entrar, enquanto
+   * o navegador não toca som nem mostra notificação. Amarelo, como os avisos de
+   * atenção: sem isso, uma queda passa despercebida neste aparelho. "Agora não"
+   * vale até fechar a aba. */
+  .convite { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 14px 20px;
+             margin-bottom: 16px; border: 1px solid var(--atencao-borda); border-radius: 12px;
+             background: var(--atencao-claro); }
+  .convite[hidden] { display: none; }
+  .convite-icone { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;
+                   background: var(--atencao); color: #fff; }
+  .convite-texto { flex: 1 1 280px; display: grid; gap: 2px; line-height: 1.35; }
+  .convite-texto strong { font-size: 0.98rem; }
+  .convite-texto span { font-size: 0.88rem; color: var(--suave); }
+  .convite .acoes { margin-left: auto; }
+  .convite .acoes[hidden] { display: none; }
+  /* Resolvido (som ligado, permissão dada): verde por uns segundos antes de sair. */
+  .convite.pronto { border-color: var(--ok-borda); background: var(--ok-claro); }
+  .convite.pronto .convite-icone { background: var(--ok-forte); }
+
+  button { font: inherit; font-size: 0.85rem; padding: 6px 12px; border-radius: 8px; cursor: pointer;
+           border: 1px solid var(--borda); background: var(--cartao); color: var(--texto); }
+  button:hover { border-color: var(--suave); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.principal { background: var(--ok-forte); border-color: var(--ok-forte); color: #fff; font-weight: 600; }
+  label { font-size: 0.85rem; display: flex; align-items: center; gap: 6px; }
+
+  dialog { border: 0; border-radius: 12px; padding: 0; width: min(440px, calc(100vw - 32px));
+           background: var(--cartao); color: var(--texto); }
+  dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+  dialog form { display: grid; gap: 12px; padding: 20px; }
+  dialog label { display: grid; gap: 6px; align-items: stretch; }
+  dialog input[type=text], dialog input[type=tel], dialog textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--campo);
+                                             border-radius: 8px; width: 100%; background: var(--cartao);
+                                             color: var(--texto); }
+  dialog textarea { min-height: 80px; resize: vertical; }
+  .acoes { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  .nota { color: var(--suave); font-size: 0.8rem; }
+  #erro-pessoa { color: var(--queda-texto); font-weight: 600; min-height: 1.2em; }
+
+  /* --- Celular --- */
+  @media (max-width: 640px) {
+    .cartao-estado { padding: 16px; }
+    .topo-pessoa { grid-template-columns: 84px minmax(0, 1fr); gap: 0 14px; }
+    #pessoa-nome { font-size: 1.2rem; }
+    .retrato { width: 84px; height: 112px; border-radius: 12px; }
+    #linha-do-tempo { padding: 4px 14px 12px; }
+    .evento { grid-template-columns: 46px 18px 1fr; gap: 0 8px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="marca">
+      <span class="marca-icone" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+             stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="15.5" r="2.3"/><path d="M8.5 17h8.5l3.5 1.8"/><path d="M2.5 21h19"/><path d="M12 5v4"/><path d="M7 7.5l2 2.6"/><path d="M17 7.5l-2 2.6"/></svg>
+      </span>
+      <div>
+        <h1>Detector de quedas</h1>
+        <p class="subtitulo">Painel do cuidador</p>
+      </div>
+    </div>
+    <div class="cabecalho-dir">
+      <span id="atualizado" aria-live="off"></span>
+      <button id="alertas" type="button" aria-pressed="false">Ativar alertas</button>
+      <span id="modo" class="etiqueta" hidden></span>
+      <button id="sair" type="button" hidden>Sair</button>
+    </div>
+  </header>
+
+  <div id="convite-alertas" class="convite" role="region" aria-label="Alertas neste aparelho" hidden>
+    <span class="convite-icone" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+    </span>
+    <span class="convite-texto">
+      <strong id="convite-titulo"></strong>
+      <span id="convite-detalhe"></span>
+    </span>
+    <div class="acoes">
+      <button id="convite-depois" type="button">Agora não</button>
+      <button id="convite-ativar" class="principal" type="button"></button>
+    </div>
+  </div>
+
+  <div id="estado" class="parado sem-pessoa">
+    <!-- Faixa fixa: o estado em qualquer aba. Num alerta, fica vermelha e pulsa.
+         Aberta, mostra as partes do sistema e a tela do detector. -->
+    <div id="faixa" class="faixa-estado">
+      <div class="faixa-linha">
+        <span id="faixa-icone" aria-hidden="true"></span>
+        <span class="faixa-texto" aria-live="assertive">
+          <strong id="faixa-titulo">Carregando...</strong>
+          <span id="faixa-detalhe"></span>
+        </span>
+        <span id="faixa-sinal"></span>
+        <button id="silenciar" type="button" hidden>Silenciar este alerta</button>
+        <button id="faixa-abrir" class="faixa-abrir" type="button" aria-expanded="false" aria-controls="faixa-detalhes">
+          <span>Detalhes</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+      </div>
+      <div id="faixa-detalhes" class="faixa-detalhes" hidden>
+        <div class="topo-situacao">
+          <span class="rotulo">Partes do sistema</span>
+          <ul id="indicadores" class="partes" aria-label="Situação de cada parte do sistema"></ul>
+        </div>
+        <figure class="tela-mini" title="Refeita aqui com os dados que o detector enviou. Na placa, a troca leva de 1 a 2 segundos.">
+          <div class="moldura-eink">
+            <div id="eink" class="eink" role="img" aria-label="O que a pessoa está lendo no detector">
+              <div id="eink-titulo" class="eink-area"></div>
+              <div id="eink-corpo" class="eink-area"></div>
+              <div id="eink-rodape" class="eink-area"></div>
+            </div>
+          </div>
+          <figcaption><span id="tela-aviso" hidden></span></figcaption>
+        </figure>
+      </div>
+    </div>
+
+    <div class="abas" role="tablist" aria-label="Partes do painel">
+      <button id="aba-botao-paciente" class="aba" type="button" role="tab" data-aba="paciente"
+              aria-controls="aba-paciente">Paciente</button>
+      <button id="aba-botao-historico" class="aba" type="button" role="tab" data-aba="historico"
+              aria-controls="aba-historico">Histórico</button>
+      <button id="aba-botao-tecnico" class="aba" type="button" role="tab" data-aba="tecnico"
+              aria-controls="aba-tecnico">Técnico</button>
+    </div>
+
+    <section id="aba-paciente" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-paciente">
+      <div class="pilha">
+      <div class="topo-pessoa cartao-estado">
+        <div class="retrato">
+          <img id="foto" alt="Foto da pessoa monitorada" hidden>
+          <div id="sem-foto" aria-hidden="true">?</div>
+        </div>
+        <div class="pessoa-texto">
+          <div class="linha-nome">
+            <span id="pessoa-nome">Pessoa monitorada</span>
+            <button id="editar" type="button" title="Editar cadastro" aria-label="Editar cadastro">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
+            </button>
+          </div>
+          <div class="pessoa-info">
+            <div id="ficha-saude" class="ficha-saude" hidden>
+              <span class="rotulo">Saúde e remédios</span>
+              <ul id="ficha-saude-lista" class="ficha"></ul>
+            </div>
+            <div id="ficha-casa" class="ficha-casa" hidden>
+              <span class="rotulo">Casa e observações</span>
+              <ul id="ficha" class="ficha"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="cuidadores" class="bloco-cuidadores cartao-estado" hidden>
+        <div class="bloco-titulo">
+          <span class="rotulo">Contatos de emergência</span>
+          <button id="adicionar-contato" type="button" title="Mostra o QR code que abre o bot no Telegram" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v.01"/><path d="M14 20.5h.01"/><path d="M17.5 17.5h3V21h-3"/></svg><span>Adicionar contato</span></button>
+        </div>
+        <ul id="pedidos" aria-live="polite" hidden></ul>
+        <ul id="lista-cuidadores"></ul>
+      </div>
+      </div>
+    </section>
+
+    <section id="aba-historico" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-historico" hidden>
+  <div class="inferior">
+    <section id="painel-linha" class="cartao">
+      <div class="cabecalho">
+        <h2>Linha do tempo <span id="contador" class="contador" hidden></span></h2>
+        <button id="limpar" type="button">Limpar histórico</button>
+      </div>
+      <div id="linha-do-tempo"></div>
+      <div id="sem-eventos" class="vazio" hidden>
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+        <div>Nenhum alerta registrado.</div>
+      </div>
+    </section>
+
+    <section id="painel-conversa" class="cartao">
+      <div class="cabecalho">
+        <h2>Conversa com os cuidadores</h2>
+      </div>
+      <p class="conversa-nota">O que o bot mandou no Telegram e o que os cuidadores responderam. O ✓ diz que o
+        Telegram aceitou a mensagem para aquele cuidador; só o “Estou ciente” confirma que ele viu.</p>
+      <div id="conversa-abas" class="conversa-abas" role="tablist" aria-label="Conversa com cada cuidador" hidden></div>
+      <div id="conversa" class="conversa"></div>
+      <div id="sem-conversa" class="vazio" hidden>
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 5h16v11H9l-5 4z"/></svg>
+        <div>Nenhuma mensagem ainda.</div>
+      </div>
+    </section>
+  </div>
+
+    </section>
+
+    <section id="aba-tecnico" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-tecnico" hidden>
+      <section id="painel-log" class="cartao">
+        <div class="cabecalho">
+          <h2>Log do gateway e da placa</h2>
+          <div class="log-acoes">
+            <label><input type="checkbox" id="so-placa"> Só a placa</label>
+            <button id="ir-fim" type="button" hidden>Ir para o fim</button>
+          </div>
+        </div>
+        <pre id="log" class="rolagem" aria-live="off"></pre>
+      </section>
+    </section>
+  </div>
+</main>
+
+<dialog id="dialogo-pessoa">
+  <form id="form-pessoa" method="dialog">
+    <h2>Pessoa monitorada</h2>
+    <label>Nome <input type="text" name="nome" maxlength="80" autocomplete="off"></label>
+    <label>Contato de emergência <input type="text" name="contato" maxlength="120"
+           placeholder="Ex.: Ana (filha) (14) 99999-0000" autocomplete="off"></label>
+    <label>Endereço <input type="text" name="endereco" maxlength="200" autocomplete="off"
+           placeholder="Ex.: Rua das Flores, 120 - Centro"></label>
+    <label>Saúde <input type="text" name="saude" maxlength="300" autocomplete="off"
+           placeholder="Ex.: diabetes; pressão alta"></label>
+    <label>Remédios <input type="text" name="remedios" maxlength="300" autocomplete="off"
+           placeholder="Ex.: losartana 50 mg de manhã"></label>
+    <label>Alergias <input type="text" name="alergias" maxlength="200" autocomplete="off"
+           placeholder="Ex.: dipirona"></label>
+    <label>Como entrar na casa <input type="text" name="acesso" maxlength="200" autocomplete="off"
+           placeholder="Ex.: chave com o vizinho do 12"></label>
+    <label>Observações <textarea name="observacoes" maxlength="500"
+           placeholder="Ex.: mora sozinha; usa bengala"></textarea></label>
+    <label>Foto (JPEG, PNG ou WebP, até 5 MB) <input type="file" name="foto" accept="image/jpeg,image/png,image/webp"></label>
+    <p class="nota">O nome, o contato e a foto vão junto do alerta no Telegram; a ficha fica no painel, só o que
+       for preenchido. São dados de saúde: use com o consentimento da pessoa.
+       Uma foto em pé, como a 3x4, aparece inteira.</p>
+    <p id="erro-pessoa" role="alert"></p>
+    <div class="acoes">
+      <button id="remover-foto" type="button">Remover foto</button>
+      <button id="cancelar" type="button">Cancelar</button>
+      <button class="principal" type="submit">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialogo-qr">
+  <form method="dialog">
+    <h2>Adicionar contato de emergência</h2>
+    <img id="qr-imagem" alt="QR code que abre o bot do detector de quedas no Telegram">
+    <p id="qr-nota" class="nota"></p>
+    <a id="qr-link" target="_blank" rel="noopener"></a>
+    <div class="acoes"><button class="principal" type="submit">Fechar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dialogo-cuidadores">
+  <form id="form-cuidadores" method="dialog">
+    <h2>Cuidadores</h2>
+    <p class="nota">Recebem os alertas os chats do Telegram listados em CHAT_IDS, no gateway/settings.py, e
+      quem pediu pelo bot e foi aceito no painel. Aqui ficam o nome, o telefone e a foto de cada um, para o
+      painel mostrar quem recebeu cada aviso e ter o botão de ligar. Use com o consentimento de cada
+      cuidador.</p>
+    <div id="campos-cuidadores"></div>
+    <p id="erro-cuidadores" role="alert"></p>
+    <div class="acoes">
+      <button id="cancelar-cuidadores" type="button">Cancelar</button>
+      <button class="principal" type="submit">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+  const CONFIANCA = { 1: "Possível queda", 2: "Queda detectada", 3: "Pedido de socorro" };
+  const CABECALHO = { "X-Painel": "1" };  // exigido pelo gateway nas alterações
+  const TITULO_PAGINA = "Detector de quedas";
+  let alertaAberto = false;
+  let dadosPessoa = null;
+
+  // Ícones: textos fixos daqui, nunca dados vindos de fora.
+  const SVG = (corpo, tamanho = 24) => '<svg width="' + tamanho + '" height="' + tamanho + '" viewBox="0 0 24 24" '
+    + 'fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'
+    + corpo + "</svg>";
+  const ICONES = {
+    ok: SVG('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+    atencao: SVG('<path d="M12 7v6"/><path d="M12 17h.01"/>'),
+    queda: SVG('<path d="M12 6v8"/><path d="M12 18h.01"/>'),
+    parado: SVG('<path d="M9.5 8v8"/><path d="M14.5 8v8"/>'),
+  };
+  // Logo do Telegram, pequena, no cartão de cada contato: é por ele que os alertas chegam.
+  const LOGO_TELEGRAM = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#2AABEE"/><path fill="#fff" d="M5.4 11.7l11.6-4.5c.6-.2 1.1.1.9 1l-2 9.3c-.1.7-.6.8-1.1.5l-3-2.2-1.5 1.4c-.2.2-.3.3-.6.3l.2-3.1 5.6-5.1c.2-.2 0-.3-.4-.1l-6.9 4.4-3-.9c-.6-.2-.7-.6.2-1z"/></svg>';
+
+  // Número brasileiro no padrão "+55 (11) 91234-5678" (ou "(11) 91234-5678", sem
+  // o país); outro formato fica como foi digitado. A mesma regra do cuidadores.py.
+  function formatarTelefone(texto) {
+    const limpo = (texto || "").trim();
+    let digitos = limpo.replace(/\D/g, "");
+    let pais = "";
+    if (/^55\d{10,11}$/.test(digitos) && (limpo.startsWith("+") || digitos.length >= 12)) {
+      pais = "+55 ";
+      digitos = digitos.slice(2);
+    } else if (limpo.startsWith("+") || !/^\d{10,11}$/.test(digitos)) {
+      return limpo;
+    }
+    const numero = digitos.slice(2);
+    return pais + "(" + digitos.slice(0, 2) + ") " + numero.slice(0, -4) + "-" + numero.slice(-4);
+  }
+
+  const ICONE_TELEFONE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    + 'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5'
+    + '-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>';
+
+  // --- Datas: o gateway manda "dd/mm/aaaa hh:mm:ss", na hora local dele ---
+  function lerData(texto) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})/.exec(texto || "");
+    return m ? new Date(+m[3], m[2] - 1, +m[1], +m[4], +m[5], +m[6]) : null;
+  }
+
+  function dataCurta(data) {  // "dd/mm/aaaa", no mesmo formato do gateway
+    const dois = (n) => String(n).padStart(2, "0");
+    return dois(data.getDate()) + "/" + dois(data.getMonth() + 1) + "/" + data.getFullYear();
+  }
+
+  function duracao(segundos) {
+    if (segundos < 60) return segundos + " s";
+    if (segundos < 3600) return Math.floor(segundos / 60) + " min";
+    const horas = Math.floor(segundos / 3600);
+    return horas + " h " + Math.floor((segundos % 3600) / 60) + " min";
+  }
+
+  // Tempo entre o início do alerta e outro momento, ou "" se não der para calcular.
+  function depois(inicio, texto) {
+    const a = lerData(inicio), b = lerData(texto);
+    return a && b && b >= a ? duracao(Math.round((b - a) / 1000)) + " depois" : "";
+  }
+
+  // "há 12 s"; vazio se o relógio do navegador discordar muito do gateway.
+  function haQuanto(texto) {
+    const data = lerData(texto);
+    if (!data) return "";
+    const segundos = Math.round((Date.now() - data) / 1000);
+    if (segundos < -5 || segundos > 86400) return "";
+    return segundos <= 1 ? "agora" : "há " + duracao(segundos);
+  }
+
+
+  // Toda chamada passa por aqui: sem login, volta para a tela de senha.
+  async function chamar(caminho, opcoes = {}) {
+    const resposta = await fetch(caminho, opcoes);
+    if (resposta.status === 401) {
+      location.href = "/login";
+      throw new Error("login");
+    }
+    return resposta;
+  }
+
+  // --- Quadro principal ---
+  function pintar(classe, titulo, detalhe) {
+    const quadro = document.getElementById("estado");
+    quadro.classList.remove("ok", "atencao", "queda", "parado");
+    quadro.classList.add(classe);
+    // O estado fica na faixa do alto, à vista em qualquer aba.
+    document.getElementById("faixa-icone").innerHTML = ICONES[classe];
+    document.getElementById("faixa-titulo").textContent = titulo;
+    document.getElementById("faixa-detalhe").textContent = detalhe;
+    document.title = classe === "ok" || classe === "parado" ? TITULO_PAGINA : "⚠ " + titulo + " · " + TITULO_PAGINA;
+  }
+
+  // Ícones das partes do sistema: textos fixos daqui.
+  const ICONE_PARTE = {
+    casa: SVG('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/>', 20),
+    detector: SVG('<path d="M7 7l10 10-5 5V2l5 5L7 17"/>', 20),
+    sensor: SVG('<path d="M3 12h4l3-8 4 16 3-8h4"/>', 20),
+    movimento: SVG('<path d="M5 9l-3 3 3 3"/><path d="M19 9l3 3-3 3"/><path d="M2 12h20"/>', 20),
+    telegram: SVG('<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>', 20),
+  };
+
+  // Um bloco: o ícone, o nome e a situação (a boa ou a ruim, conforme `bom`).
+  function parte(lista, bom, icone, nome, situacaoBoa, situacaoRuim) {
+    parteCom(lista, bom ? "ok" : "ruim", icone, nome, bom ? situacaoBoa : situacaoRuim);
+  }
+
+  // O mesmo, com o estado dado: "ok", "aviso" (amarelo) ou "ruim" (vermelho).
+  function parteCom(lista, estado, icone, nome, texto) {
+    const item = document.createElement("li");
+    item.className = "parte" + (estado === "ok" ? "" : " " + estado);
+    const marca = document.createElement("span");
+    marca.className = "parte-icone";
+    marca.setAttribute("aria-hidden", "true");
+    marca.innerHTML = icone;
+    const titulo = document.createElement("span");
+    titulo.className = "parte-nome";
+    titulo.textContent = nome;
+    const situacao = document.createElement("span");
+    situacao.className = "parte-situacao";
+    situacao.textContent = texto;
+    item.append(marca, titulo, situacao);
+    lista.append(item);
+  }
+
+  // O Telegram tem dois problemas diferentes: sem internet (o envio insiste até
+  // conseguir; vermelho) e um cuidador que recusa, como quem bloqueou o bot
+  // (amarelo, porque os outros continuam recebendo).
+  function situacaoTelegram(dados) {
+    const telegram = dados.telegram || {};
+    const recusas = telegram.recusas || [];
+    const nomes = recusas.map((recusa) => {
+      const c = (dados.cuidadores || []).find((item) => item.chat_id === recusa.chat_id);
+      return (c && (c.nome || c.nome_telegram)) || "um cuidador";
+    });
+    if (telegram.insistindo) return ["ruim", "Sem resposta do Telegram (internet?): tentando de novo"];
+    if (recusas.length > 0 && recusas.length >= (dados.cuidadores || []).length) {
+      return ["ruim", "Não chegou a nenhum cuidador: " + (recusas[0].motivo || "recusado")];
+    }
+    if (recusas.length === 1) {
+      return ["aviso", "Não chegou para " + nomes[0] + ": " + (recusas[0].motivo || "recusado")];
+    }
+    if (recusas.length > 1) return ["aviso", "Não chegou para " + juntarNomes(nomes) + "; os outros recebem"];
+    if (dados.telegram_falhou) return ["ruim", "O último envio falhou"];
+    return ["ok", "Mensagens saindo normalmente"];
+  }
+
+  function mostrarIndicadores(dados) {
+    const lista = document.getElementById("indicadores");
+    lista.replaceChildren();
+    if (dados === null) return;
+    const quanto = haQuanto(dados.ultimo_sinal);
+    const sinal = dados.ultimo_sinal ? "último sinal " + (quanto || "em " + dados.ultimo_sinal) : "nenhum sinal ainda";
+    if (dados.ponte_online !== null) {  // só existe no servidor, com a ponte na casa
+      parte(lista, dados.ponte_online, ICONE_PARTE.casa, "Computador da casa",
+            "Ligado e com internet", "Sem contato: desligado ou sem internet");
+    } else {
+      parte(lista, true, ICONE_PARTE.casa, "Gateway", "Rodando neste computador", "");
+    }
+    parte(lista, dados.conectado, ICONE_PARTE.detector, "Detector",
+          "Conectado por Bluetooth · " + sinal,
+          dados.sem_sinal ? "Sem sinal · " + sinal : "Procurando a conexão Bluetooth");
+    parte(lista, !dados.falha_sensor, ICONE_PARTE.sensor, "Sensor de movimento",
+          "Funcionando", "Não responde: quedas não são detectadas");
+    parte(lista, !dados.sem_movimento, ICONE_PARTE.movimento, "Movimento",
+          "O detector está se mexendo", "Parado há mais de 1 hora");
+    const [estadoTelegram, textoTelegram] = situacaoTelegram(dados);
+    parteCom(lista, estadoTelegram, ICONE_PARTE.telegram, "Telegram", textoTelegram);
+  }
+
+  // --- Cuidadores: rosto, nome e, num alerta, o que aconteceu com o aviso ---
+  // Quem recebe: o CHAT_IDS do gateway e quem pediu pelo bot e foi aceito aqui. O
+  // painel cadastra nome, telefone e foto. Sem nome cadastrado, vale o primeiro
+  // nome que o Telegram informou.
+  const ICONE_CHECK = SVG('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 10);
+  const ICONE_CIENTE = SVG('<path d="M2 12.5l4.5 4.5L16 7.5"/><path d="M11 16l1 1L21.5 7.5"/>', 10);
+  const ICONE_X = SVG('<path d="M7 7l10 10"/><path d="M17 7L7 17"/>', 10);
+  const ICONE_RELOGIO = SVG('<circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2"/>', 10);
+  const ICONE_SELO = { enviado: ICONE_CHECK, ciente: ICONE_CIENTE, enviando: ICONE_RELOGIO, falhou: ICONE_X };
+  let cuidadores = [];          // como veio do gateway, na ordem do CHAT_IDS
+  let cuidadoresMostrados = "";
+
+  function nomeDoCuidador(chatId) {
+    const posicao = cuidadores.findIndex((c) => c.chat_id === chatId);
+    if (posicao < 0) return "Cuidador fora da lista";
+    const c = cuidadores[posicao];
+    return c.nome || c.nome_telegram || "Cuidador " + (posicao + 1);
+  }
+
+  function urlFotoCuidador(c) {
+    return "/api/cuidadores/" + encodeURIComponent(c.chat_id) + "/foto?v=" + c.foto_versao;
+  }
+
+  // Bolinha com a foto ou as iniciais; `estado` acrescenta o selo do alerta.
+  function avatarDoCuidador(chatId, tamanho, estado) {
+    const avatar = document.createElement("span");
+    avatar.className = "avatar" + (tamanho ? " " + tamanho : "");
+    const c = cuidadores.find((item) => item.chat_id === chatId);
+    if (c && c.foto_versao) {
+      const foto = document.createElement("img");
+      foto.src = urlFotoCuidador(c);
+      foto.alt = "";
+      avatar.append(foto);
+    } else {
+      avatar.textContent = iniciais(nomeDoCuidador(chatId));
+    }
+    if (estado) {
+      const selo = document.createElement("span");
+      selo.className = "selo " + estado;
+      selo.innerHTML = ICONE_SELO[estado];
+      avatar.append(selo);
+    }
+    return avatar;
+  }
+
+  // O que aconteceu com o aviso do alerta para cada cuidador: "ciente", se foi
+  // quem apertou o botão; senão o resultado da entrega, se houver.
+  function situacaoDoCuidador(queda, chatId) {
+    if (!queda) return null;
+    if (queda.ciente_chat === chatId) return { estado: "ciente", texto: "está ciente" };
+    const entrega = (queda.entregas || {})[chatId];
+    if (!entrega) return null;
+    if (entrega.estado === "enviado") return { estado: "enviado", texto: "alerta enviado" };
+    if (entrega.estado === "enviando") return { estado: "enviando", texto: "enviando…" };
+    return { estado: "falhou", texto: "não recebeu" + (entrega.motivo ? ": " + entrega.motivo : "") };
+  }
+
+  let botDoTelegram = null;      // o @ do bot, quando o gateway escuta o Telegram
+
+  function mostrarCuidadores(dados) {
+    cuidadores = dados.cuidadores || [];
+    botDoTelegram = dados.bot || null;
+    const pedidos = dados.pedidos || [];
+    const queda = dados.status > 0 ? (dados.quedas || [])[0] : null;
+    const chave = JSON.stringify([cuidadores, pedidos, dados.bot, queda && queda.entregas, queda && queda.ciente_chat]);
+    if (chave === cuidadoresMostrados) return;
+    cuidadoresMostrados = chave;
+    if (ultimasMensagens) desenharConversa(ultimasMensagens);  // nomes e rostos da conversa
+
+    // Sem ninguém ainda, o cartão fica pelo link do bot: é por ele que o primeiro entra.
+    document.getElementById("cuidadores").hidden = cuidadores.length === 0 && pedidos.length === 0 && !dados.bot;
+    mostrarPedidos(pedidos);
+    mostrarComoEntrar(dados.bot, dados.qr);
+    const lista = document.getElementById("lista-cuidadores");
+    lista.replaceChildren();
+    for (const c of cuidadores) {
+      const situacao = situacaoDoCuidador(queda, c.chat_id);
+      const item = document.createElement("li");
+      item.className = "cuidador";
+      const texto = document.createElement("span");
+      texto.className = "cuidador-texto";
+      const nome = document.createElement("span");
+      nome.className = "cuidador-nome";
+      nome.textContent = nomeDoCuidador(c.chat_id);
+      // A logo do Telegram, por onde o cuidador recebe; num alerta, ao lado dela, o
+      // que aconteceu com o aviso ("alerta enviado", "está ciente"...).
+      const linha = document.createElement("span");
+      linha.className = "cuidador-estado canal" + (situacao ? " " + situacao.estado : "");
+      linha.innerHTML = LOGO_TELEGRAM;
+      linha.title = "Recebe os alertas no Telegram";
+      const textoLinha = document.createElement("span");
+      if (situacao) {
+        textoLinha.textContent = situacao.texto;
+      } else {
+        textoLinha.className = "so-leitor";
+        textoLinha.textContent = "Recebe os alertas no Telegram";
+      }
+      linha.append(textoLinha);
+      texto.append(nome, linha);
+      item.append(avatarDoCuidador(c.chat_id, "", situacao && situacao.estado), texto);
+      // Botão de ligar, quando o cuidador tem um número cadastrado.
+      const telefone = (c.telefone || "").replace(/[^\d+]/g, "");
+      if (telefone.replace("+", "").length >= 8) {
+        const ligar = document.createElement("a");
+        ligar.className = "ligar-cuidador";
+        ligar.href = "tel:" + telefone;
+        ligar.innerHTML = ICONE_TELEFONE;
+        ligar.setAttribute("aria-label", "Ligar para " + nomeDoCuidador(c.chat_id) + ", " + c.telefone);
+        const numero = document.createElement("span");
+        numero.textContent = formatarTelefone(c.telefone);
+        ligar.append(numero);
+        item.append(ligar);
+      }
+      const lapis = document.createElement("button");
+      lapis.type = "button";
+      lapis.className = "lapis lapis-cuidador";
+      lapis.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
+      lapis.title = "Nome, telefone e foto de " + nomeDoCuidador(c.chat_id);
+      lapis.setAttribute("aria-label", "Editar " + nomeDoCuidador(c.chat_id));
+      lapis.addEventListener("click", () => abrirCuidador(c.chat_id));
+      item.append(lapis);
+      lista.append(item);
+    }
+  }
+
+  // Pedidos feitos pelo bot: quem mandou /start e ainda não foi aceito. Ficam no
+  // alto dos contatos, com Aceitar e Recusar; aceito, recebe já o próximo alerta.
+  function mostrarPedidos(pedidos) {
+    const lista = document.getElementById("pedidos");
+    lista.hidden = pedidos.length === 0;
+    lista.replaceChildren();
+    for (const pedido of pedidos) {
+      const item = document.createElement("li");
+      item.className = "pedido";
+      const avatar = document.createElement("span");
+      avatar.className = "avatar grande";
+      avatar.textContent = iniciais(pedido.nome_telegram || "?");
+      const texto = document.createElement("span");
+      texto.className = "cuidador-texto";
+      const nome = document.createElement("span");
+      nome.className = "cuidador-nome";
+      nome.textContent = (pedido.nome_telegram || "Alguém") + " quer receber os alertas";
+      const linha = document.createElement("span");
+      linha.className = "cuidador-estado";
+      const segundos = pedido.em ? Math.max(0, Math.round(Date.now() / 1000 - pedido.em)) : null;
+      linha.textContent = (pedido.usuario ? "@" + pedido.usuario + " · " : "") + "pediu pelo Telegram"
+        + (segundos === null ? "" : segundos < 60 ? " agora" : " há " + duracao(segundos))
+        + (pedido.telefone ? " · telefone " + pedido.telefone : "");
+      texto.append(nome, linha);
+      const acoes = document.createElement("div");
+      acoes.className = "acoes";
+      const recusar = document.createElement("button");
+      recusar.type = "button";
+      recusar.textContent = "Recusar";
+      const aceitar = document.createElement("button");
+      aceitar.type = "button";
+      aceitar.className = "principal";
+      aceitar.textContent = "Aceitar";
+      recusar.addEventListener("click", () => responderPedido(pedido.chat_id, "recusar", [recusar, aceitar], linha));
+      aceitar.addEventListener("click", () => responderPedido(pedido.chat_id, "aceitar", [recusar, aceitar], linha));
+      acoes.append(recusar, aceitar);
+      item.append(avatar, texto, acoes);
+      lista.append(item);
+    }
+  }
+
+  async function responderPedido(chatId, acao, botoes, linha) {
+    botoes.forEach((botao) => { botao.disabled = true; });
+    try {
+      const resposta = await chamar("/api/cuidadores/pedidos/" + encodeURIComponent(chatId) + "/" + acao,
+                                    { method: "POST", headers: CABECALHO });
+      if (!resposta.ok) {
+        const dados = await resposta.json().catch(() => ({}));
+        linha.textContent = dados.erro || "Não foi possível responder ao pedido.";
+        linha.classList.add("falhou");
+        botoes.forEach((botao) => { botao.disabled = false; });
+        return;
+      }
+    } catch (erro) {
+      if (erro.message === "login") return;
+      linha.textContent = "O gateway não respondeu.";
+      linha.classList.add("falhou");
+      botoes.forEach((botao) => { botao.disabled = false; });
+      return;
+    }
+    cuidadoresMostrados = "";
+    versaoConversa = null;  // as boas-vindas aparecem na conversa
+    atualizar();
+  }
+
+  // Como alguém passa a receber os alertas: o botão "Adicionar contato", no canto
+  // do cartão, abre o QR code e o link do bot (quando o gateway já sabe o @ dele;
+  // sem a biblioteca do QR, a janela mostra só o link).
+  let botDoContato = null;
+  let qrDoContato = false;
+
+  function mostrarComoEntrar(bot, temQr) {
+    botDoContato = bot || null;
+    qrDoContato = !!temQr;
+    document.getElementById("adicionar-contato").hidden = !bot;
+  }
+
+  document.getElementById("adicionar-contato").addEventListener("click", () => {
+    if (!botDoContato) return;
+    const imagem = document.getElementById("qr-imagem");
+    imagem.hidden = !qrDoContato;
+    if (qrDoContato) imagem.src = "/api/bot/qr.svg?b=" + encodeURIComponent(botDoContato);
+    document.getElementById("qr-nota").textContent = (qrDoContato
+      ? "A pessoa aponta a câmera do celular para o código (ou abre o link abaixo)"
+      : "A pessoa abre o link abaixo no celular")
+      + " e toca em Iniciar no Telegram. O pedido aparece nos Contatos, para aceitar ou recusar.";
+    const link = document.getElementById("qr-link");
+    link.href = "https://t.me/" + encodeURIComponent(botDoContato);
+    link.textContent = "t.me/" + botDoContato;
+    document.getElementById("dialogo-qr").showModal();
+  });
+
+  // "Ana", "Ana e Carlos", "Ana, Carlos e Bia".
+  function juntarNomes(nomes) {
+    if (nomes.length <= 1) return nomes.join("");
+    return nomes.slice(0, -1).join(", ") + " e " + nomes[nomes.length - 1];
+  }
+
+  // --- Tela do detector ---
+  // Os mesmos textos e as mesmas regras de desenhar() em firmware/src/tela.c: se
+  // um mudar, o outro muda junto. Entradas: o nível do alerta e o bit do sensor
+  // (FallStatus), a conexão Bluetooth e o "ajuda a caminho", que é o próprio
+  // gateway que manda à placa quando um cuidador fica ciente.
+  function textosDaTela(dados) {
+    const nivel = dados.status;
+    const conectado = !!dados.conectado;
+    if (nivel > 0 || dados.falha_sensor) {
+      const titulo = { 3: "PEDIDO DE SOCORRO", 2: "QUEDA DETECTADA", 1: "POSSÍVEL QUEDA" }[nivel]
+        || "SENSOR COM DEFEITO";
+      if (!(nivel > 0)) {  // só a falha do sensor: não há alerta para cancelar no botão
+        return { alerta: true, titulo, corpo: "Quedas não estão sendo detectadas.",
+                 rodape: "Avise um cuidador.\nO botão de socorro funciona." };
+      }
+      const corpo = dados.ciente_por ? "Ajuda a caminho: um cuidador viu o alerta."
+        : conectado ? "Os cuidadores foram avisados."
+        : "Sem conexão: o aviso sai quando o gateway voltar.";
+      return { alerta: true, titulo, corpo, rodape: "Se estiver bem,\naperte o botão SW2." };
+    }
+    return { alerta: false, titulo: "Monitorando",
+             corpo: conectado ? "Conectado ao gateway." : "Sem conexão com o gateway.",
+             rodape: "Para pedir ajuda,\nsegure o SW2 por 3 s." };
+  }
+
+  let telaMostrada = "";
+
+  function mostrarTela(dados) {
+    const tela = document.getElementById("eink");
+    const titulo = document.getElementById("eink-titulo");
+    const aviso = document.getElementById("tela-aviso");
+    const textos = textosDaTela(dados);
+
+    // Sem contato com a casa ou com a placa, o painel só sabe a última tela.
+    let incerta = "";
+    if (dados.ponte_online === false) {
+      incerta = "Sem contato com o computador da casa: esta é a última tela conhecida.";
+    } else if (!dados.conectado) {
+      incerta = "Sem conexão com o detector: se ele estiver ligado, mostra esta tela.";
+    }
+    aviso.textContent = incerta;
+    aviso.hidden = !incerta;
+    tela.classList.toggle("antiga", dados.ponte_online === false);
+
+    const chave = JSON.stringify(textos);
+    if (chave === telaMostrada) return;
+    const primeira = telaMostrada === "";
+    telaMostrada = chave;
+
+    tela.classList.toggle("alerta", textos.alerta);
+    const textoTitulo = document.createElement("span");  // o span dá a largura do texto
+    textoTitulo.textContent = textos.titulo;
+    titulo.replaceChildren(textoTitulo);
+    document.getElementById("eink-corpo").textContent = textos.corpo;
+    document.getElementById("eink-rodape").textContent = textos.rodape;
+    tela.setAttribute("aria-label", "Tela do detector: " + textos.titulo + ". " + textos.corpo + " " + textos.rodape);
+
+    ajustarTituloDaTela();
+    if (!primeira) {
+      tela.classList.remove("trocando");
+      void tela.offsetWidth;  // reinicia a animação
+      tela.classList.add("trocando");
+    }
+  }
+
+  // Como na placa: o título que não cabe numa linha passa para a fonte menor.
+  // A largura muda com a janela; por isso também roda no resize.
+  function ajustarTituloDaTela() {
+    const titulo = document.getElementById("eink-titulo");
+    const texto = titulo.firstElementChild;
+    if (!texto) return;
+    titulo.classList.remove("menor");
+    const largura = titulo.clientWidth;
+    if (texto.getBoundingClientRect().width > largura) titulo.classList.add("menor");
+  }
+  window.addEventListener("resize", ajustarTituloDaTela);
+
+  function mostrarEstado(dados) {
+    alertaAberto = dados.status > 0;
+    if (alertaAberto) {
+      const resposta = dados.ciente_por ? dados.ciente_por + " está ciente." : "Nenhum cuidador confirmou ainda.";
+      if (dados.status === 3) {
+        pintar("queda", "Pedido de socorro", "A pessoa apertou o botão do detector. " + resposta);
+      } else if (dados.status === 2) {
+        pintar("queda", "Queda detectada", "O detector registrou uma queda. " + resposta);
+      } else {
+        pintar("queda", "Possível queda", "O detector registrou um impacto e está conferindo. " + resposta);
+      }
+    } else if (dados.ponte_online === false) {
+      pintar("atencao", "Sem contato com a casa", "O computador da casa está desligado ou sem internet.");
+    } else if (dados.sem_sinal) {
+      pintar("atencao", "Sem sinal do detector", "Quedas podem não estar sendo detectadas.");
+    } else if (dados.falha_sensor) {
+      pintar("atencao", "Sensor com defeito",
+             "O detector está ligado, mas não detecta quedas. O botão de socorro funciona.");
+    } else if (dados.sem_movimento) {
+      pintar("atencao", "Detector parado há mais de 1 hora",
+             "Pode ter ficado fora do corpo, ou a pessoa pode estar imóvel. Verifique.");
+    } else if (!dados.conectado) {
+      pintar("atencao", "Procurando o detector", "Aguardando a conexão Bluetooth com o detector.");
+    } else {
+      pintar("ok", "Tudo normal", "");  // o título basta; a frase só aparece com problema
+    }
+    mostrarIndicadores(dados);
+    mostrarCuidadores(dados);
+    mostrarTela(dados);
+    acompanharAlerta(dados);
+    if (dados.conversa_versao !== versaoConversa) carregarConversa();
+
+    // Só "há quanto tempo"; a data completa fica no texto que aparece com o mouse.
+    const quanto = haQuanto(dados.ultimo_sinal);
+    const sinal = document.getElementById("faixa-sinal");
+    sinal.textContent = dados.ultimo_sinal
+      ? "Último sinal " + (quanto || "em " + dados.ultimo_sinal)
+      : "Nenhum sinal do detector ainda.";
+    sinal.title = dados.ultimo_sinal || "";
+
+    const modo = document.getElementById("modo");
+    modo.hidden = false;
+    modo.textContent = dados.ponte_online === null ? "Gateway local" : "Servidor na nuvem";
+    document.getElementById("sair").hidden = !dados.login;
+    document.getElementById("atualizado").textContent =
+      "Atualizado às " + new Date().toLocaleTimeString("pt-BR");
+
+    // Com alerta aberto, o histórico não pode sumir da tela.
+    const botao = document.getElementById("limpar");
+    botao.disabled = alertaAberto;
+    botao.title = alertaAberto
+      ? "Há um alerta aberto: cancele no botão da placa antes de limpar"
+      : "Tira as quedas do painel; elas continuam guardadas no banco";
+  }
+
+  // --- Alerta no navegador: som e notificação do sistema ---
+  // Para o computador ou tablet que fica com o painel aberto; no celular, quem
+  // avisa é o Telegram. Toca enquanto houver alerta sem nenhum cuidador ciente e
+  // para sozinho quando alguém fica ciente ou a pessoa cancela no detector. O som
+  // é gerado aqui (Web Audio), sem arquivo de fora. O navegador só libera o som
+  // depois de um clique na página: por isso o botão do cabeçalho, e a escolha
+  // fica lembrada só neste navegador.
+  const SINO = SVG('<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>', 16);
+  const SINO_MUDO = SVG('<path d="M6 16v-5a6 6 0 0 1 9.4-4.9"/><path d="M18 11v5l1.5 2H9"/>'
+    + '<path d="M10 20.5a2 2 0 0 0 4 0"/><path d="M3 3l18 18"/>', 16);
+  const MOTIVO_ALERTA = {
+    1: "O detector registrou um impacto e está conferindo.",
+    2: "O detector registrou uma queda.",
+    3: "A pessoa apertou o botão de socorro do detector.",
+  };
+  let audio = null;            // AudioContext, criado no primeiro uso
+  let alertasLigados = false;  // escolha de quem usa este navegador
+  let alertaAtual = null;      // { chave, nivel } enquanto houver alerta sem ninguém ciente
+  let silenciado = null;       // chave do alerta silenciado neste navegador
+  let proximoToque = 0;
+  let notificacao = null;
+
+  function guardarEscolha(valor) {
+    try { localStorage.setItem("alertas", valor); } catch (erro) { /* navegador sem armazenamento */ }
+  }
+
+  function prepararSom() {
+    if (!audio) {
+      const Contexto = window.AudioContext || window.webkitAudioContext;
+      if (!Contexto) return;
+      audio = new Contexto();
+      audio.addEventListener("statechange", mostrarBotaoAlertas);
+    }
+    if (audio.state === "suspended") audio.resume().catch(() => { /* espera outro clique */ });
+  }
+
+  function somLiberado() {
+    return !!audio && audio.state === "running";
+  }
+
+  // Um bipe com subida e descida curtas, para não estalar.
+  function bipe(frequencia, inicio, duracao, volume, forma) {
+    const oscilador = audio.createOscillator();
+    const ganho = audio.createGain();
+    oscilador.type = forma;
+    oscilador.frequency.value = frequencia;
+    ganho.gain.setValueAtTime(0, inicio);
+    ganho.gain.linearRampToValueAtTime(volume, inicio + 0.02);
+    ganho.gain.setValueAtTime(volume, inicio + duracao - 0.04);
+    ganho.gain.linearRampToValueAtTime(0, inicio + duracao);
+    oscilador.connect(ganho).connect(audio.destination);
+    oscilador.start(inicio);
+    oscilador.stop(inicio + duracao + 0.02);
+  }
+
+  // Possível queda: três bipes a cada 4 s. Queda e socorro: uma sirene de dois
+  // tons, mais alta, a cada 2 s. Onda quadrada e tons entre 1 e 1,4 kHz: é onde o
+  // ouvido é mais sensível e o alto-falante de notebook rende mais (os tons
+  // graves e a senoide, da primeira versão, ficavam baixos demais). Um tom de cada
+  // vez, sem sobrepor, para não passar do volume máximo e distorcer.
+  function tocar(nivel) {
+    if (!somLiberado()) return;
+    const inicio = audio.currentTime + 0.05;
+    if (nivel >= 2) {
+      for (let i = 0; i < 6; i++) bipe(i % 2 ? 990 : 1320, inicio + i * 0.25, 0.22, 0.6, "square");
+    } else {
+      for (let i = 0; i < 3; i++) bipe(1100, inicio + i * 0.3, 0.18, 0.45, "square");
+    }
+  }
+
+  // Chamada a cada segundo pelo relógio do painel.
+  function batidaDoAlerta() {
+    if (!alertasLigados || !alertaAtual || silenciado === alertaAtual.chave) return;
+    const agora = performance.now();
+    if (agora < proximoToque) return;
+    proximoToque = agora + (alertaAtual.nivel >= 2 ? 2000 : 4000) - 100;
+    tocar(alertaAtual.nivel);
+  }
+
+  function fecharNotificacao() {
+    if (notificacao) notificacao.close();
+    notificacao = null;
+  }
+
+  // Aparece mesmo com o navegador minimizado e fica até alguém fechar.
+  function notificar(nivel) {
+    if (!alertasLigados || !("Notification" in window) || Notification.permission !== "granted") return;
+    fecharNotificacao();
+    const nome = dadosPessoa && dadosPessoa.nome ? dadosPessoa.nome : "Detector de quedas";
+    try {
+      notificacao = new Notification(CONFIANCA[nivel] + ": " + nome, {
+        body: MOTIVO_ALERTA[nivel] + " Nenhum cuidador confirmou ainda. Clique para abrir o painel.",
+        tag: "detector-alerta", renotify: true, requireInteraction: true,
+      });
+      notificacao.onclick = () => { window.focus(); fecharNotificacao(); };
+    } catch (erro) {
+      notificacao = null;  // navegador que só notifica por service worker
+    }
+  }
+
+  // Um alerta novo (ou que subiu de nível) toca na hora e gera uma notificação.
+  // A chave é o nível mais o início do alerta, que é a primeira queda da lista.
+  function acompanharAlerta(dados) {
+    const pendente = dados.status > 0 && !dados.ciente_por;
+    const anterior = alertaAtual;
+    const aberta = (dados.quedas || [])[0];
+    alertaAtual = pendente ? { chave: dados.status + "|" + (aberta ? aberta.inicio : ""), nivel: dados.status } : null;
+    if (!alertaAtual) {
+      fecharNotificacao();
+    } else if (!anterior || anterior.chave !== alertaAtual.chave) {
+      proximoToque = 0;
+      notificar(alertaAtual.nivel);
+    }
+    mostrarSilenciar();
+    batidaDoAlerta();
+  }
+
+  // Só com o som tocando de verdade: silenciar o que está mudo confunde.
+  function mostrarSilenciar() {
+    document.getElementById("silenciar").hidden =
+      !(alertasLigados && somLiberado() && alertaAtual && silenciado !== alertaAtual.chave);
+  }
+
+  function mostrarBotaoAlertas() {
+    const botao = document.getElementById("alertas");
+    const esperaClique = alertasLigados && !somLiberado();
+    botao.classList.toggle("ligado", alertasLigados && !esperaClique);
+    botao.classList.toggle("pendente", esperaClique);
+    botao.setAttribute("aria-pressed", alertasLigados);
+    botao.innerHTML = alertasLigados ? SINO : SINO_MUDO;
+    const texto = document.createElement("span");
+    texto.textContent = !alertasLigados ? "Ativar alertas"
+      : esperaClique ? "Clique para ligar o som" : "Alertas ligados";
+    botao.append(texto);
+    let dica = alertasLigados
+      ? "Som e notificação ligados neste navegador. Clique para desligar."
+      : "Tocar um som e mostrar uma notificação no computador quando houver alerta";
+    if ("Notification" in window && Notification.permission === "denied") {
+      dica += " (as notificações estão bloqueadas nas configurações do navegador; o som funciona)";
+    }
+    botao.title = dica;
+    mostrarConvite();
+    mostrarSilenciar();  // o som pode ter acabado de ligar (ou desligar)
+  }
+
+  // Liga o som e pede a permissão de notificação. Precisa vir de um clique: sem
+  // ele, o navegador não libera o som e esconde o pedido de permissão.
+  async function ligarAlertas() {
+    alertasLigados = true;
+    guardarEscolha("1");
+    prepararSom();
+    // Um trecho da sirene, no volume de verdade: confirma que o som saiu e mostra
+    // como o alerta vai soar.
+    if (audio) {
+      bipe(1320, audio.currentTime + 0.05, 0.18, 0.6, "square");
+      bipe(990, audio.currentTime + 0.3, 0.18, 0.6, "square");
+    }
+    if ("Notification" in window && Notification.permission === "default") {
+      try { await Notification.requestPermission(); } catch (erro) { /* segue só com o som */ }
+    }
+    if (alertaAtual) notificar(alertaAtual.nivel);
+    mostrarBotaoAlertas();
+    mostrarSilenciar();
+  }
+
+  document.getElementById("alertas").addEventListener("click", async () => {
+    if (alertasLigados && somLiberado()) {
+      alertasLigados = false;
+      guardarEscolha("0");
+      fecharNotificacao();
+      mostrarBotaoAlertas();
+      mostrarSilenciar();
+    } else {
+      await ligarAlertas();
+    }
+  });
+
+  // --- Convite ao entrar: quem abre o painel e ainda não recebe os alertas neste
+  // aparelho é chamado a ligá-los. Quatro casos: alertas desligados; alertas
+  // ligados, mas o som desligado pelo navegador (acontece ao abrir a página de
+  // novo, até um clique em "Ligar o som"); som ligado mas sem permissão de notificação;
+  // notificação bloqueada no navegador (aí só dá para explicar onde liberar).
+  const TEXTO_CONVITE = {
+    ligar: ["Ative os alertas neste aparelho",
+            "Quando houver uma queda, o painel toca um som e mostra um aviso, mesmo com a janela minimizada.",
+            "Ativar alertas"],
+    som: ["Clique para ligar o som dos alertas",
+          "O navegador desliga o som toda vez que a página é aberta de novo. Sem ele, uma queda não "
+          + "toca a sirene aqui (o Telegram avisa do mesmo jeito).",
+          "Ligar o som"],
+    permitir: ["Falta permitir os avisos do navegador",
+               "O som já está ligado. Permita as notificações para ver o aviso mesmo com a janela minimizada.",
+               "Permitir notificações"],
+    bloqueado: ["As notificações estão bloqueadas neste navegador",
+                "O som funciona, mas o aviso não aparece com a janela minimizada. Para liberar, clique no ícone "
+                + "à esquerda do endereço, em Notificações escolha Permitir e recarregue a página.", null],
+  };
+
+  function casoDoConvite() {
+    const temNotificacao = "Notification" in window;
+    if (!alertasLigados) return "ligar";
+    if (!somLiberado() && (window.AudioContext || window.webkitAudioContext)) return "som";
+    if (temNotificacao && Notification.permission === "default") return "permitir";
+    if (temNotificacao && Notification.permission === "denied") return "bloqueado";
+    return null;
+  }
+
+  // O caso que estava à vista, para saber quando ele se resolve e mostrar que deu
+  // certo (sumir calado parecia só fechado).
+  let casoMostrado = null;
+  let confirmando = false;
+
+  // Resolvido: o convite fica verde por uns segundos, dizendo que deu certo.
+  function confirmarConvite(casoResolvido) {
+    const convite = document.getElementById("convite-alertas");
+    confirmando = true;
+    convite.classList.remove("bloqueado");
+    convite.classList.add("pronto");
+    document.getElementById("convite-titulo").textContent = casoResolvido === "som"
+      ? "Pronto: o som dos alertas está ligado" : "Pronto: os alertas estão ligados neste aparelho";
+    document.getElementById("convite-detalhe").textContent =
+      "Numa queda, o painel toca a sirene e mostra um aviso.";
+    convite.querySelector(".acoes").hidden = true;
+    document.getElementById("alertas").hidden = false;
+    setTimeout(() => {
+      confirmando = false;
+      convite.classList.remove("pronto");
+      convite.querySelector(".acoes").hidden = false;
+      mostrarConvite();
+    }, 4000);
+  }
+
+  function mostrarConvite() {
+    const convite = document.getElementById("convite-alertas");
+    if (confirmando) return;
+    const caso = casoDoConvite();
+    const resolvido = casoMostrado && !caso && !convite.hidden ? casoMostrado : null;
+    casoMostrado = caso;
+    if (resolvido) {
+      confirmarConvite(resolvido);
+      return;
+    }
+    let dispensado = false;
+    try { dispensado = !!caso && sessionStorage.getItem("convite-alertas") === caso; } catch (erro) { /* idem */ }
+    convite.hidden = !caso || dispensado;
+    // Com o convite à vista, o botão do cabeçalho sai: seriam dois "Ativar alertas".
+    document.getElementById("alertas").hidden = !convite.hidden;
+    if (convite.hidden) return;
+    const [titulo, detalhe, acao] = TEXTO_CONVITE[caso];
+    convite.classList.toggle("bloqueado", caso === "bloqueado");
+    document.getElementById("convite-titulo").textContent = titulo;
+    document.getElementById("convite-detalhe").textContent = caso === "ligar" && !("Notification" in window)
+      ? "Quando houver uma queda, o painel toca um som." : detalhe;
+    const ativar = document.getElementById("convite-ativar");
+    ativar.hidden = !acao;
+    if (acao) ativar.textContent = acao;
+    document.getElementById("convite-depois").textContent = acao ? "Agora não" : "Entendi";
+  }
+
+  document.getElementById("convite-ativar").addEventListener("click", async () => {
+    if (casoDoConvite() === "permitir") {
+      try { await Notification.requestPermission(); } catch (erro) { /* segue só com o som */ }
+      if (alertaAtual) notificar(alertaAtual.nivel);
+      mostrarBotaoAlertas();
+    } else {
+      await ligarAlertas();
+    }
+  });
+
+  document.getElementById("convite-depois").addEventListener("click", () => {
+    try { sessionStorage.setItem("convite-alertas", casoDoConvite() || ""); } catch (erro) { /* idem */ }
+    document.getElementById("convite-alertas").hidden = true;
+    document.getElementById("alertas").hidden = false;  // para ligar depois, pelo cabeçalho
+  });
+
+  // A permissão pode mudar pelo cadeado do navegador, com a página aberta.
+  if (navigator.permissions && navigator.permissions.query) {
+    navigator.permissions.query({ name: "notifications" })
+      .then((situacao) => { situacao.onchange = mostrarBotaoAlertas; })
+      .catch(() => { /* navegador sem essa consulta */ });
+  }
+
+  document.getElementById("silenciar").addEventListener("click", () => {
+    if (alertaAtual) silenciado = alertaAtual.chave;  // um alerta novo volta a tocar
+    mostrarSilenciar();
+  });
+
+  // O som só é liberado pelos botões ("Ligar o som" e o do cabeçalho), e não por
+  // um clique qualquer na página: quem liga sabe que ligou, e ouve a confirmação.
+
+  try { alertasLigados = localStorage.getItem("alertas") === "1"; } catch (erro) { /* idem */ }
+  if (alertasLigados) prepararSom();  // alguns navegadores já liberam, se o site é usado sempre
+  mostrarBotaoAlertas();
+
+  // --- Linha do tempo: os alertas em linguagem simples, por dia ---
+  function nomeDoDia(data) {
+    const hoje = new Date();
+    const ontem = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - 1);
+    if (data === dataCurta(hoje)) return "Hoje";
+    if (data === dataCurta(ontem)) return "Ontem";
+    return data;
+  }
+
+  function linhaEvento(pai, texto, classe) {
+    const linha = document.createElement("div");
+    linha.className = "evento-linha" + (classe ? " " + classe : "");
+    linha.textContent = texto;
+    pai.append(linha);
+  }
+
+  function mostrarLinhaDoTempo(quedas) {
+    const caixa = document.getElementById("linha-do-tempo");
+    caixa.replaceChildren();
+    document.getElementById("sem-eventos").hidden = quedas.length > 0;
+    let diaAtual = null;
+    let grupo = null;
+
+    quedas.forEach((queda, posicao) => {
+      const [data, hora] = (queda.inicio || "").split(" ");
+      if (data !== diaAtual) {
+        diaAtual = data;
+        const titulo = document.createElement("div");
+        titulo.className = "dia";
+        titulo.textContent = nomeDoDia(data);
+        grupo = document.createElement("div");
+        caixa.append(titulo, grupo);
+      }
+
+      const evento = document.createElement("div");
+      evento.className = "evento";
+      const quando = document.createElement("div");
+      quando.className = "evento-hora";
+      quando.textContent = (hora || "").slice(0, 5);
+      const trilho = document.createElement("div");
+      trilho.className = "trilho";
+      const ponto = document.createElement("span");
+      ponto.className = "ponto nivel-" + queda.confianca;
+      trilho.append(ponto);
+
+      const corpo = document.createElement("div");
+      const titulo = document.createElement("div");
+      titulo.className = "evento-titulo";
+      titulo.textContent = CONFIANCA[queda.confianca] || "Alerta nível " + queda.confianca;
+      corpo.append(titulo);
+
+      if (queda.ciente_por) {
+        linhaEvento(corpo, queda.ciente_por + " confirmou que está ciente"
+                    + (depois(queda.inicio, queda.ciente_em) ? ", " + depois(queda.inicio, queda.ciente_em) : ""));
+      }
+      // Aberta, só a mais recente pode estar: o gateway retoma essa ao reiniciar.
+      if (queda.reconhecida_em) {
+        const tempo = depois(queda.inicio, queda.reconhecida_em);
+        linhaEvento(corpo, "Cancelado no botão do detector" + (tempo ? ", " + tempo : ""));
+      } else if (queda.reinicio_em) {
+        linhaEvento(corpo, "Não foi cancelado: o detector reiniciou (" + queda.reinicio_em + ")", "reinicio");
+      } else if (posicao === 0) {
+        linhaEvento(corpo, "Em aberto", "aberta");
+      } else {
+        linhaEvento(corpo, "Sem registro do fim");
+      }
+      // O aviso, por cuidador: para quem saiu, para quem ainda está saindo e quem
+      // não recebeu (com o motivo). Quedas de antes desta versão não têm o detalhe.
+      const enviados = [], enviando = [];
+      const falhas = [];
+      for (const [chatId, entrega] of Object.entries(queda.entregas || {})) {
+        if (entrega.estado === "enviado") enviados.push(nomeDoCuidador(chatId));
+        else if (entrega.estado === "enviando") enviando.push(nomeDoCuidador(chatId));
+        else falhas.push(nomeDoCuidador(chatId) + " não recebeu" + (entrega.motivo ? ": " + entrega.motivo : ""));
+      }
+      const para = enviados.length ? " para " + juntarNomes(enviados) : "";
+      if (queda.telegram_ms !== null && queda.telegram_ms !== undefined) {
+        const segundos = (queda.telegram_ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+        linhaEvento(corpo, "Aviso enviado pelo Telegram em " + segundos + " s" + para);
+      } else if (para) {
+        linhaEvento(corpo, "Aviso enviado pelo Telegram" + para);
+      }
+      if (enviando.length) linhaEvento(corpo, "Enviando para " + juntarNomes(enviando) + "…", "reinicio");
+      for (const falha of falhas) linhaEvento(corpo, falha, "aberta");
+
+      evento.append(quando, trilho, corpo);
+      grupo.append(evento);
+    });
+  }
+
+  function mostrarQuedas(quedas) {
+    const contador = document.getElementById("contador");
+    contador.hidden = quedas.length === 0;
+    contador.textContent = quedas.length;
+    contador.title = quedas.length === 1 ? "1 alerta" : quedas.length + " alertas";
+    mostrarLinhaDoTempo(quedas);
+  }
+
+  async function atualizar() {
+    try {
+      const resposta = await chamar("/api/estado");
+      const dados = await resposta.json();
+      mostrarEstado(dados);
+      mostrarQuedas(dados.quedas);
+    } catch (erro) {
+      if (erro.message !== "login") {
+        pintar("parado", "Gateway parado", "O painel não consegue falar com o gateway.");
+        mostrarIndicadores(null);
+        document.getElementById("faixa-sinal").textContent = "";
+        const aviso = document.getElementById("tela-aviso");
+        aviso.textContent = "O painel não consegue falar com o gateway: esta é a última tela conhecida.";
+        aviso.hidden = false;
+        document.getElementById("eink").classList.add("antiga");
+      }
+    }
+  }
+
+  // --- Pessoa monitorada ---
+  // Só palavras que começam por letra: "Ana (mãe)" dá "A", e não "A(".
+  function iniciais(nome) {
+    const partes = nome.trim().split(/\s+/).filter((parte) => /^\p{L}/u.test(parte));
+    if (partes.length === 0) return "?";
+    return (partes[0][0] + (partes.length > 1 ? partes[partes.length - 1][0] : "")).toUpperCase();
+  }
+
+  // Itens da ficha, na ordem em que aparecem. Os mesmos campos do pessoa.py.
+  const ICONE_FICHA = (corpo) => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" '
+    + 'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + corpo + '</svg>';
+  const FICHA = [
+    { campo: "endereco", rotulo: "Endereço",
+      icone: ICONE_FICHA('<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>') },
+    { campo: "saude", rotulo: "Condições de saúde", grupo: "saude",
+      icone: ICONE_FICHA('<path d="M20.8 5.6a5 5 0 0 0-7.1 0L12 7.3l-1.7-1.7a5 5 0 0 0-7.1 7.1L12 21.5l8.8-8.8a5 5 0 0 0 0-7.1z"/>') },
+    { campo: "remedios", rotulo: "Remédios", grupo: "saude",
+      icone: ICONE_FICHA('<rect x="3" y="8.5" width="18" height="7" rx="3.5" transform="rotate(-45 12 12)"/><path d="M9.5 9.5l5 5"/>') },
+    { campo: "alergias", rotulo: "Alergias", grupo: "saude",
+      icone: ICONE_FICHA('<path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18h.01"/>') },
+    { campo: "acesso", rotulo: "Como entrar na casa",
+      icone: ICONE_FICHA('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3"/><path d="M16 7l3 3"/><path d="M14 9l2 2"/>') },
+    { campo: "observacoes", rotulo: "Observações",
+      icone: ICONE_FICHA('<path d="M4 4h16v12H8l-4 4z"/><path d="M8 9h8"/><path d="M8 12h5"/>') },
+  ];
+  const CAMPOS_PESSOA = ["nome", "contato", ...FICHA.map((item) => item.campo)];
+
+  // "a; b" ou uma por linha: os itens de um campo da ficha.
+  function partesDaFicha(valor) {
+    return valor.split(/\s*[;\n]\s*/).map((parte) => parte.trim()).filter(Boolean);
+  }
+  const maiuscula = (texto) => texto.charAt(0).toUpperCase() + texto.slice(1);
+
+  // O valor de um item da ficha, montado conforme o assunto. Só textContent: os
+  // dados vêm do cadastro e nunca viram HTML.
+  function valorDaFicha(campo, valor) {
+    if (campo === "remedios") {
+      // "Losartana 50 mg (manhã)": o nome e, entre parênteses, quando tomar.
+      const lista = document.createElement("ul");
+      lista.className = "remedios";
+      for (const parte of partesDaFicha(valor)) {
+        const item = document.createElement("li");
+        const achado = parte.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
+        const nome = document.createElement("span");
+        nome.className = "remedio-nome";
+        nome.textContent = maiuscula(achado ? achado[1] : parte);
+        item.append(nome);
+        if (achado) {
+          const hora = document.createElement("span");
+          hora.className = "remedio-hora";
+          hora.textContent = achado[2];
+          item.append(hora);
+        }
+        lista.append(item);
+      }
+      return lista;
+    }
+    if (campo === "saude" || campo === "alergias") {
+      const etiquetas = document.createElement("div");
+      etiquetas.className = "marcadores";
+      for (const parte of partesDaFicha(valor)) {
+        const etiqueta = document.createElement("span");
+        etiqueta.className = "marcador";
+        etiqueta.textContent = maiuscula(parte);
+        etiquetas.append(etiqueta);
+      }
+      return etiquetas;
+    }
+    const texto = document.createElement("span");
+    texto.className = "ficha-valor";
+    texto.textContent = valor;
+    if (campo === "endereco") {  // abre o endereço no mapa, numa aba nova
+      const mapa = document.createElement("a");
+      mapa.className = "mapa";
+      mapa.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(valor);
+      mapa.target = "_blank";
+      mapa.rel = "noopener noreferrer";
+      mapa.textContent = "Ver no mapa";
+      const junto = document.createElement("span");
+      junto.className = "ficha-valor";
+      junto.append(texto, " · ", mapa);
+      return junto;
+    }
+    return texto;
+  }
+
+  function mostrarPessoa(dados) {
+    dadosPessoa = dados;
+    document.getElementById("estado").classList.remove("sem-pessoa");
+    document.getElementById("pessoa-nome").textContent = dados.nome || "Pessoa monitorada";
+
+    const ficha = document.getElementById("ficha");
+    const fichaSaude = document.getElementById("ficha-saude-lista");
+    ficha.replaceChildren();
+    fichaSaude.replaceChildren();
+    for (const item of FICHA) {
+      let valor = (dados[item.campo] || "").trim();
+      if (!valor) continue;
+
+      const linha = document.createElement("li");
+      linha.className = item.campo;
+      const icone = document.createElement("span");
+      icone.className = "ficha-icone";
+      icone.setAttribute("aria-hidden", "true");
+      icone.innerHTML = item.icone;  // texto fixo daqui
+      const corpo = document.createElement("div");
+      corpo.className = "ficha-corpo";
+      const rotulo = document.createElement("span");
+      rotulo.className = "ficha-rotulo";
+      rotulo.textContent = item.rotulo;
+      corpo.append(rotulo, valorDaFicha(item.campo, valor));
+      linha.append(icone, corpo);
+      (item.grupo === "saude" ? fichaSaude : ficha).append(linha);
+    }
+    document.getElementById("ficha-saude").hidden = fichaSaude.children.length === 0;
+    document.getElementById("ficha-casa").hidden = ficha.children.length === 0;
+    const foto = document.getElementById("foto");
+    foto.hidden = !dados.tem_foto;
+    document.getElementById("sem-foto").hidden = dados.tem_foto;
+    document.getElementById("sem-foto").textContent = iniciais(dados.nome);
+    if (dados.tem_foto) foto.src = "/api/pessoa/foto?v=" + Date.now();
+    else foto.removeAttribute("src");
+  }
+
+  async function carregarPessoa() {
+    try {
+      const resposta = await chamar("/api/pessoa");
+      if (resposta.ok) mostrarPessoa(await resposta.json());
+    } catch (erro) { /* sem cadastro neste gateway */ }
+  }
+
+  const dialogo = document.getElementById("dialogo-pessoa");
+  const formPessoa = document.getElementById("form-pessoa");
+  const erroPessoa = document.getElementById("erro-pessoa");
+
+  document.getElementById("editar").addEventListener("click", () => {
+    for (const campo of CAMPOS_PESSOA) formPessoa[campo].value = dadosPessoa?.[campo] || "";
+    formPessoa.foto.value = "";
+    document.getElementById("remover-foto").hidden = !dadosPessoa?.tem_foto;
+    erroPessoa.textContent = "";
+    dialogo.showModal();
+  });
+  document.getElementById("cancelar").addEventListener("click", () => dialogo.close());
+
+  formPessoa.addEventListener("submit", async (evento) => {
+    evento.preventDefault();
+    erroPessoa.textContent = "";
+    try {
+      let resposta = await chamar("/api/pessoa", {
+        method: "POST",
+        headers: { ...CABECALHO, "Content-Type": "application/json" },
+        body: JSON.stringify(Object.fromEntries(CAMPOS_PESSOA.map((campo) => [campo, formPessoa[campo].value]))),
+      });
+      let dados = await resposta.json();
+      const arquivo = formPessoa.foto.files[0];
+      if (resposta.ok && arquivo) {
+        resposta = await chamar("/api/pessoa/foto", {
+          method: "POST", headers: { ...CABECALHO, "Content-Type": arquivo.type }, body: arquivo,
+        });
+        dados = await resposta.json();
+      }
+      if (!resposta.ok) {
+        erroPessoa.textContent = dados.erro || "Não foi possível salvar.";
+        return;
+      }
+      mostrarPessoa(dados);
+      dialogo.close();
+    } catch (erro) {
+      if (erro.message !== "login") erroPessoa.textContent = "O gateway não respondeu.";
+    }
+  });
+
+  document.getElementById("remover-foto").addEventListener("click", async () => {
+    if (!confirm("Remover a foto da pessoa monitorada?")) return;
+    try {
+      const resposta = await chamar("/api/pessoa/foto", { method: "DELETE", headers: CABECALHO });
+      mostrarPessoa(await resposta.json());
+      dialogo.close();
+    } catch (erro) { /* tratado em chamar() */ }
+  });
+
+  document.getElementById("limpar").addEventListener("click", async () => {
+    const pergunta = "Tirar todas as quedas do painel?\n\n"
+      + "Elas continuam guardadas no banco (gateway/quedas.db), com os tempos de envio, "
+      + "para as medições. Só deixam de aparecer aqui.";
+    if (!confirm(pergunta)) return;
+    try {
+      const resposta = await chamar("/api/limpar-historico", { method: "POST", headers: CABECALHO });
+      const dados = await resposta.json();
+      if (!resposta.ok) alert(dados.erro);
+    } catch (erro) {
+      if (erro.message !== "login") alert("O gateway não respondeu. Nada foi alterado.");
+    }
+    atualizar();
+  });
+
+  document.getElementById("sair").addEventListener("click", async () => {
+    try { await chamar("/sair", { method: "POST", headers: CABECALHO }); } catch (erro) { /* segue */ }
+    location.href = "/login";
+  });
+
+  // --- Conversa: o que o bot mandou e o que os cuidadores responderam ---
+  // O gateway guarda a conversa na hora (a API de bots não devolve histórico) e
+  // avisa uma "versão" no /api/estado: a conversa só é buscada de novo quando muda.
+  let versaoConversa = null;
+  let ultimasMensagens = null;  // para redesenhar quando os nomes ou rostos mudam
+  let buscandoConversa = false;
+  const TOQUE_ACEITO = 'Apertou "Estou ciente"';
+  const caixaConversa = document.getElementById("conversa");
+
+  // A aba da conversa: null mostra todos; um chat_id, só aquele cuidador (o que o
+  // bot mandou para ele, o que ele escreveu e os toques dele). Fica lembrada.
+  let conversaChat = null;
+  try { conversaChat = localStorage.getItem("conversa-chat") || null; } catch (erro) { /* sem armazenamento */ }
+
+  function desenharAbasConversa() {
+    const abas = document.getElementById("conversa-abas");
+    if (conversaChat && !cuidadores.some((c) => c.chat_id === conversaChat)) conversaChat = null;
+    abas.hidden = cuidadores.length === 0;
+    abas.replaceChildren();
+    const opcoes = [{ chat: null, nome: "Todos" }]
+      .concat(cuidadores.map((c) => ({ chat: c.chat_id, nome: nomeDoCuidador(c.chat_id) })));
+    for (const opcao of opcoes) {
+      const aba = document.createElement("button");
+      aba.type = "button";
+      aba.setAttribute("role", "tab");
+      aba.setAttribute("aria-selected", String(opcao.chat === conversaChat));
+      aba.className = "conversa-aba" + (opcao.chat ? " com-rosto" : "");
+      if (opcao.chat) aba.append(avatarDoCuidador(opcao.chat, "pequeno"));
+      aba.append(opcao.nome);
+      aba.addEventListener("click", () => {
+        conversaChat = opcao.chat;
+        try { localStorage.setItem("conversa-chat", opcao.chat || ""); } catch (erro) { /* idem */ }
+        if (ultimasMensagens) desenharConversa(ultimasMensagens, true);
+        else desenharAbasConversa();
+      });
+      abas.append(aba);
+    }
+  }
+
+  // O que entra na aba escolhida.
+  function daAba(mensagem) {
+    if (conversaChat === null) return true;
+    if (mensagem.tipo === "bot") return (mensagem.entregas || []).some((e) => e.chat_id === conversaChat);
+    return mensagem.chat_id === conversaChat;
+  }
+
+  function rodapeDoBalao(mensagem) {
+    const rodape = document.createElement("div");
+    rodape.className = "balao-rodape";
+    const hora = document.createElement("span");
+    hora.textContent = (mensagem.em.split(" ")[1] || "").slice(0, 5);
+    rodape.append(hora);
+    const entregas = (mensagem.entregas || []).filter((e) => conversaChat === null || e.chat_id === conversaChat);
+    for (const entrega of entregas) {
+      const item = document.createElement("span");
+      item.className = "entrega " + entrega.estado;
+      const nome = nomeDoCuidador(entrega.chat_id);
+      const icone = document.createElement("span");
+      icone.innerHTML = ICONE_SELO[entrega.estado] || "";
+      const texto = entrega.estado === "falhou"
+        ? nome + " não recebeu" + (entrega.motivo ? ": " + entrega.motivo : "")
+        : entrega.estado === "enviando" ? nome + ", enviando…" : nome;
+      item.append(avatarDoCuidador(entrega.chat_id, "pequeno"), icone, texto);
+      item.title = entrega.estado === "enviado" ? "O Telegram aceitou a mensagem para " + nome : texto;
+      rodape.append(item);
+    }
+    return rodape;
+  }
+
+  function desenharConversa(todas, irAoFim = false) {
+    const noFim = caixaConversa.scrollTop + caixaConversa.clientHeight >= caixaConversa.scrollHeight - 30;
+    desenharAbasConversa();
+    const mensagens = todas.filter(daAba);
+    caixaConversa.replaceChildren();
+    document.getElementById("sem-conversa").hidden = mensagens.length > 0;
+    document.querySelector("#sem-conversa > div").textContent = conversaChat === null
+      ? "Nenhuma mensagem ainda." : "Nenhuma mensagem com " + nomeDoCuidador(conversaChat) + " ainda.";
+    let diaAtual = null;
+    for (const mensagem of mensagens) {
+      const [data] = mensagem.em.split(" ");
+      if (data !== diaAtual) {
+        diaAtual = data;
+        const dia = document.createElement("div");
+        dia.className = "dia";
+        dia.textContent = nomeDoDia(data);
+        caixaConversa.append(dia);
+      }
+      const quem = mensagem.chat_id ? nomeDoCuidador(mensagem.chat_id) : "";
+
+      if (mensagem.tipo === "toque") {
+        const aviso = document.createElement("div");
+        aviso.className = "toque" + (mensagem.texto === TOQUE_ACEITO ? "" : " recusado");
+        const texto = mensagem.texto.charAt(0).toLowerCase() + mensagem.texto.slice(1);
+        aviso.textContent = quem + " " + texto + " · " + (mensagem.em.split(" ")[1] || "").slice(0, 5);
+        caixaConversa.append(aviso);
+        continue;
+      }
+
+      const linha = document.createElement("div");
+      linha.className = "msg " + (mensagem.tipo === "bot" ? "bot" : "cuidador");
+      const balao = document.createElement("div");
+      balao.className = "balao";
+      const autor = document.createElement("div");
+      autor.className = "balao-quem";
+      autor.textContent = mensagem.tipo === "bot" ? "Detector (bot)" : quem;
+      balao.append(autor);
+      if (mensagem.foto) {
+        const etiqueta = document.createElement("div");
+        etiqueta.className = "balao-foto";
+        etiqueta.textContent = "Foto enviada";
+        balao.append(etiqueta);
+      }
+      const texto = document.createElement("div");
+      texto.className = "balao-texto";
+      texto.textContent = mensagem.texto;
+      balao.append(texto, rodapeDoBalao(mensagem));
+
+      let rosto;
+      if (mensagem.tipo === "bot") {
+        rosto = document.createElement("span");
+        rosto.className = "bot-icone";
+        rosto.innerHTML = document.querySelector(".marca-icone svg").outerHTML;
+        rosto.firstElementChild.setAttribute("width", "16");
+        rosto.firstElementChild.setAttribute("height", "16");
+      } else {
+        rosto = avatarDoCuidador(mensagem.chat_id, "medio");
+      }
+      linha.append(rosto, balao);
+      caixaConversa.append(linha);
+    }
+    if (irAoFim || noFim || versaoConversa === null) caixaConversa.scrollTop = caixaConversa.scrollHeight;
+  }
+
+  async function carregarConversa() {
+    if (buscandoConversa) return;
+    buscandoConversa = true;
+    try {
+      const resposta = await chamar("/api/conversa");
+      const dados = await resposta.json();
+      ultimasMensagens = dados.mensagens;
+      desenharConversa(dados.mensagens);
+      versaoConversa = dados.versao;
+    } catch (erro) {
+      // o aviso de gateway parado já aparece no quadro principal
+    } finally {
+      buscandoConversa = false;
+    }
+  }
+
+  // --- Janela de um cuidador, aberta pelo lápis do cartão dele: nome, telefone e
+  // foto; os aceitos pelo painel também podem ser removidos aqui ---
+  const dialogoCuidadores = document.getElementById("dialogo-cuidadores");
+  const camposCuidadores = document.getElementById("campos-cuidadores");
+  const erroCuidadores = document.getElementById("erro-cuidadores");
+
+  function abrirCuidador(chatId) {
+    camposCuidadores.replaceChildren();
+    document.querySelector("#form-cuidadores h2").textContent = nomeDoCuidador(chatId);
+    cuidadores.forEach((c, posicao) => {
+      if (c.chat_id !== chatId) return;
+      const campo = document.createElement("fieldset");
+      campo.className = "campo-cuidador";
+      campo.dataset.chat = c.chat_id;
+      const rosto = avatarDoCuidador(c.chat_id, "grande");
+
+      const campos = document.createElement("div");
+      campos.className = "campos";
+      const nome = document.createElement("label");
+      nome.textContent = "Nome";
+      const entrada = document.createElement("input");
+      entrada.type = "text";
+      entrada.name = "nome";
+      entrada.maxLength = 60;
+      entrada.autocomplete = "off";
+      entrada.value = c.nome || c.nome_telegram;  // o do Telegram já vem escrito; dá para trocar
+      entrada.placeholder = c.nome_telegram ? "No Telegram: " + c.nome_telegram : "Ex.: Ana (filha)";
+      nome.append(entrada);
+
+      const fone = document.createElement("label");
+      fone.textContent = "Telefone (para o botão de ligar)";
+      const entradaFone = document.createElement("input");
+      entradaFone.type = "tel";
+      entradaFone.name = "telefone";
+      entradaFone.maxLength = 30;
+      entradaFone.autocomplete = "off";
+      entradaFone.value = c.telefone || "";
+      entradaFone.placeholder = "Ex.: (14) 99999-0000";
+      fone.append(entradaFone);
+
+      const foto = document.createElement("label");
+      foto.textContent = "Foto (JPEG, PNG ou WebP, até 5 MB)";
+      const arquivo = document.createElement("input");
+      arquivo.type = "file";
+      arquivo.name = "foto";
+      arquivo.accept = "image/jpeg,image/png,image/webp";
+      arquivo.addEventListener("change", () => {  // mostra a foto escolhida antes de salvar
+        if (!arquivo.files[0]) return;
+        const previa = document.createElement("img");
+        previa.src = URL.createObjectURL(arquivo.files[0]);
+        previa.alt = "";
+        rosto.replaceChildren(previa);
+      });
+      foto.append(arquivo);
+
+      const chat = document.createElement("span");
+      chat.className = "chat";
+      chat.textContent = "Cuidador " + (posicao + 1) + " · chat do Telegram " + c.chat_id
+        + (c.removivel ? " · aceito pelo painel" : "");
+      campos.append(chat, nome, fone, foto);
+      if (c.foto_versao) {
+        const remover = document.createElement("label");
+        remover.className = "marcar";
+        const marca = document.createElement("input");
+        marca.type = "checkbox";
+        marca.name = "remover";
+        remover.append(marca, "Remover a foto");
+        campos.append(remover);
+      }
+      if (botDoTelegram) {
+        const trazer = document.createElement("button");
+        trazer.type = "button";
+        trazer.className = "foto-telegram";
+        trazer.textContent = "Trazer a foto do Telegram";
+        trazer.addEventListener("click", () => trazerFotoDoTelegram(c.chat_id, trazer, rosto));
+        campos.append(trazer);
+      }
+      if (c.removivel) {
+        const tirar = document.createElement("button");
+        tirar.type = "button";
+        tirar.className = "remover-cuidador";
+        tirar.textContent = "Remover este cuidador";
+        tirar.addEventListener("click", () => removerCuidador(c.chat_id, tirar));
+        campos.append(tirar);
+      }
+      campo.append(rosto, campos);
+      camposCuidadores.append(campo);
+    });
+    erroCuidadores.textContent = "";
+    dialogoCuidadores.showModal();
+  }
+  document.getElementById("cancelar-cuidadores").addEventListener("click", () => dialogoCuidadores.close());
+
+  // Busca de novo a foto de perfil do Telegram e já mostra na janela.
+  async function trazerFotoDoTelegram(chatId, botao, rosto) {
+    botao.disabled = true;
+    botao.textContent = "Buscando…";
+    erroCuidadores.textContent = "";
+    try {
+      const resposta = await chamar("/api/cuidadores/" + encodeURIComponent(chatId) + "/foto-do-telegram",
+                                    { method: "POST", headers: CABECALHO });
+      const dados = await resposta.json().catch(() => ({}));
+      if (!resposta.ok) {
+        erroCuidadores.textContent = dados.erro || "Não foi possível trazer a foto.";
+      } else {
+        const c = (dados.cuidadores || []).find((item) => item.chat_id === chatId);
+        if (c && c.foto_versao) {
+          const foto = document.createElement("img");
+          foto.src = urlFotoCuidador(c);
+          foto.alt = "";
+          rosto.replaceChildren(foto);
+        }
+        cuidadoresMostrados = "";
+        atualizar();
+      }
+    } catch (erro) {
+      if (erro.message !== "login") erroCuidadores.textContent = "O gateway não respondeu.";
+    }
+    botao.disabled = false;
+    botao.textContent = "Trazer a foto do Telegram";
+  }
+
+  async function removerCuidador(chatId, botao) {
+    const nome = nomeDoCuidador(chatId);
+    if (!confirm("Remover " + nome + "? Os alertas param de chegar, e o nome, o telefone e a foto "
+                 + "são apagados. Para voltar, basta pedir de novo pelo bot.")) return;
+    botao.disabled = true;
+    erroCuidadores.textContent = "";
+    try {
+      const resposta = await chamar("/api/cuidadores/" + encodeURIComponent(chatId),
+                                    { method: "DELETE", headers: CABECALHO });
+      if (!resposta.ok) {
+        const dados = await resposta.json().catch(() => ({}));
+        erroCuidadores.textContent = dados.erro || "Não foi possível remover.";
+        botao.disabled = false;
+        return;
+      }
+      dialogoCuidadores.close();
+      cuidadoresMostrados = "";
+      versaoConversa = null;
+      atualizar();
+    } catch (erro) {
+      if (erro.message !== "login") erroCuidadores.textContent = "O gateway não respondeu.";
+      botao.disabled = false;
+    }
+  }
+
+  document.getElementById("form-cuidadores").addEventListener("submit", async (evento) => {
+    evento.preventDefault();
+    erroCuidadores.textContent = "";
+    try {
+      for (const campo of camposCuidadores.querySelectorAll(".campo-cuidador")) {
+        const base = "/api/cuidadores/" + encodeURIComponent(campo.dataset.chat);
+        let resposta = await chamar(base, {
+          method: "POST",
+          headers: { ...CABECALHO, "Content-Type": "application/json" },
+          body: JSON.stringify({ nome: campo.querySelector("[name=nome]").value,
+                                 telefone: campo.querySelector("[name=telefone]").value }),
+        });
+        const arquivo = campo.querySelector("[name=foto]").files[0];
+        const remover = campo.querySelector("[name=remover]");
+        if (resposta.ok && arquivo) {
+          resposta = await chamar(base + "/foto", {
+            method: "POST", headers: { ...CABECALHO, "Content-Type": arquivo.type }, body: arquivo,
+          });
+        } else if (resposta.ok && remover && remover.checked) {
+          resposta = await chamar(base + "/foto", { method: "DELETE", headers: CABECALHO });
+        }
+        if (!resposta.ok) {
+          const dados = await resposta.json().catch(() => ({}));
+          erroCuidadores.textContent = (dados.erro || "Não foi possível salvar.") + " (" + nomeDoCuidador(campo.dataset.chat) + ")";
+          return;
+        }
+      }
+      dialogoCuidadores.close();
+      cuidadoresMostrados = "";
+      versaoConversa = null;  // os nomes e rostos da conversa também mudam
+      atualizar();
+    } catch (erro) {
+      if (erro.message !== "login") erroCuidadores.textContent = "O gateway não respondeu.";
+    }
+  });
+
+  // --- Log: pede só as linhas novas e guarda as últimas, como o gateway ---
+  const MAX_LINHAS_LOG = 300;
+  const MARCA_PLACA = "] placa › ";
+  // Linhas que merecem destaque na bancada: alertas, reinícios e falhas.
+  const PADRAO_ALERTA = /\*\*\*|SOCORRO|QUEDA|Estado: (possível queda|queda|pedido de socorro)|NÃO RESPONDE/;
+  const PADRAO_AVISO = /Falha|falhou|Não deu|recusou|Senha errada|bloqueado|Sem sinal|[Dd]esconectada|não responde|indisponível|\[sensor\]|\[caixa-preta\]/;
+  let ultimaLinha = 0;
+  const linhasLog = [];
+  const caixaLog = document.getElementById("log");
+  const botaoFim = document.getElementById("ir-fim");
+
+  function estaNoFim() {
+    return caixaLog.scrollTop + caixaLog.clientHeight >= caixaLog.scrollHeight - 20;
+  }
+
+  function desenharLog() {
+    const noFim = estaNoFim();
+    const soPlaca = document.getElementById("so-placa").checked;
+    caixaLog.replaceChildren();
+    for (const texto of linhasLog) {
+      const daPlaca = texto.includes(MARCA_PLACA);
+      if (soPlaca && !daPlaca) continue;
+      const linha = document.createElement("div");
+      linha.className = PADRAO_ALERTA.test(texto) ? "alerta"
+                      : PADRAO_AVISO.test(texto) ? "aviso"
+                      : daPlaca ? "placa" : "";
+      const hora = /^\[[^\]]*\]/.exec(texto);  // a hora fica mais apagada
+      if (hora) {
+        const span = document.createElement("span");
+        span.className = "h";
+        span.textContent = hora[0];
+        linha.append(span, texto.slice(hora[0].length));
+      } else {
+        linha.textContent = texto;
+      }
+      caixaLog.appendChild(linha);
+    }
+    if (noFim) caixaLog.scrollTop = caixaLog.scrollHeight;  // só rola sozinho se você estava no fim
+    botaoFim.hidden = estaNoFim();
+  }
+
+  async function atualizarLog() {
+    try {
+      const resposta = await chamar("/api/log?desde=" + ultimaLinha);
+      const dados = await resposta.json();
+      if (dados.ultima < ultimaLinha) {  // o gateway foi reaberto: recomeça do zero
+        linhasLog.length = 0;
+        ultimaLinha = 0;
+        return;
+      }
+      ultimaLinha = dados.ultima;
+      if (dados.linhas.length === 0) return;
+      linhasLog.push(...dados.linhas);
+      linhasLog.splice(0, Math.max(0, linhasLog.length - MAX_LINHAS_LOG));
+      desenharLog();
+    } catch (erro) {
+      // o aviso de gateway parado já aparece no quadro principal
+    }
+  }
+
+  function irParaOFim() {
+    caixaLog.scrollTop = caixaLog.scrollHeight;
+    botaoFim.hidden = true;
+  }
+
+  document.getElementById("so-placa").addEventListener("change", () => {
+    desenharLog();
+    irParaOFim();
+  });
+  botaoFim.addEventListener("click", irParaOFim);
+  caixaLog.addEventListener("scroll", () => { botaoFim.hidden = estaNoFim(); });
+
+  // --- Abas: a aberta fica lembrada neste navegador. O endereço com #paciente,
+  // #historico ou #tecnico abre direto nela (bancada, apresentação). ---
+  const ABAS = ["paciente", "historico", "tecnico"];
+  function abrirAba(nome, guardar = true) {
+    document.body.dataset.aba = nome;  // o CSS ajusta a altura da página na aba Histórico
+    for (const aba of ABAS) {
+      const aberta = aba === nome;
+      document.getElementById("aba-" + aba).hidden = !aberta;
+      const botao = document.getElementById("aba-botao-" + aba);
+      botao.setAttribute("aria-selected", aberta ? "true" : "false");
+      botao.tabIndex = aberta ? 0 : -1;
+    }
+    if (guardar) {
+      try { localStorage.setItem("aba", nome); } catch (erro) { /* sem armazenamento */ }
+    }
+    if (nome === "tecnico") irParaOFim();
+  }
+  for (const botao of document.querySelectorAll(".aba")) {
+    botao.addEventListener("click", () => abrirAba(botao.dataset.aba));
+    // Setas do teclado trocam de aba, como pede o padrão de abas.
+    botao.addEventListener("keydown", (evento) => {
+      const passo = { ArrowRight: 1, ArrowLeft: -1 }[evento.key];
+      if (!passo) return;
+      const proxima = ABAS[(ABAS.indexOf(botao.dataset.aba) + passo + ABAS.length) % ABAS.length];
+      abrirAba(proxima);
+      document.getElementById("aba-botao-" + proxima).focus();
+    });
+  }
+  // A faixa abre e fecha os detalhes: as partes do sistema e a tela do detector.
+  // Aberta ou fechada, fica lembrada neste navegador.
+  const botaoDetalhes = document.getElementById("faixa-abrir");
+  function mostrarDetalhes(abrir, guardar = true) {
+    document.getElementById("faixa-detalhes").hidden = !abrir;
+    botaoDetalhes.setAttribute("aria-expanded", abrir ? "true" : "false");
+    botaoDetalhes.querySelector("span").textContent = abrir ? "Ocultar" : "Detalhes";
+    if (guardar) {
+      try { localStorage.setItem("detalhes", abrir ? "1" : ""); } catch (erro) { /* sem armazenamento */ }
+    }
+  }
+  const alternarDetalhes = () => mostrarDetalhes(botaoDetalhes.getAttribute("aria-expanded") !== "true");
+  botaoDetalhes.addEventListener("click", alternarDetalhes);
+  // O resto da linha também abre e fecha; o botão de silenciar, dentro dela, não.
+  document.querySelector(".faixa-linha").addEventListener("click", (evento) => {
+    if (!evento.target.closest("button")) alternarDetalhes();
+  });
+  try {
+    mostrarDetalhes(localStorage.getItem("detalhes") === "1", false);
+  } catch (erro) { /* idem */ }
+  let abaInicial = "paciente";
+  try {
+    if (ABAS.includes(localStorage.getItem("aba"))) abaInicial = localStorage.getItem("aba");
+  } catch (erro) { /* idem */ }
+  if (ABAS.includes(location.hash.slice(1))) abaInicial = location.hash.slice(1);
+  abrirAba(abaInicial, false);
+  atualizar();
+  carregarPessoa();
+  atualizarLog();
+  setInterval(atualizarLog, 1000);
+
+  // Relógio do painel: estado a cada 2 s e som a cada 1 s. Roda num worker porque
+  // o Chrome reduz a um por minuto os timers de uma aba escondida há mais de 5 min,
+  // e o alerta atrasaria; os de um worker ele não reduz. Sem worker, setInterval.
+  let batidas = 0;
+  function batida() {
+    batidas++;
+    if (batidas % 2 === 0) atualizar();
+    batidaDoAlerta();
+  }
+  let relogio = null;
+  function relogioSemWorker() {
+    if (relogio instanceof Worker) relogio.terminate();
+    relogio = setInterval(batida, 1000);
+  }
+  try {
+    const codigo = new Blob(["setInterval(() => postMessage(0), 1000);"], { type: "text/javascript" });
+    relogio = new Worker(URL.createObjectURL(codigo));
+    relogio.onmessage = batida;
+    relogio.onerror = relogioSemWorker;
+  } catch (erro) {
+    relogioSemWorker();
+  }
+</script>
+</body>
+</html>

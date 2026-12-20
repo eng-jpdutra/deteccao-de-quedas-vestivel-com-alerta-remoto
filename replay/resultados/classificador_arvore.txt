@@ -1,0 +1,18 @@
+Arvore de decisao (profundidade 3), 1000 ms depois do impacto, treinada nos sujeitos impares do SisFall
+
+se postura_graus <= 60.8:
+    se pico_mg <= 6940.0:
+        se gatilho_ao_impacto_amostras <= 84.0:
+            -> probabilidade de queda 0.02
+        senao:
+            -> probabilidade de queda 0.17
+    senao:
+        -> probabilidade de queda 0.35
+senao:
+    se magnitude_final_mg <= 923.7:
+        -> probabilidade de queda 0.44
+    senao:
+        se desvio_pos_impacto_mg <= 780.6:
+            -> probabilidade de queda 1.00
+        senao:
+            -> probabilidade de queda 0.84

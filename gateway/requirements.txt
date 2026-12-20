@@ -1,0 +1,15 @@
+# Bibliotecas do gateway, do servidor e da ponte, nas versoes usadas nos ensaios
+# de novembro de 2026 (Python 3, Windows 11).
+#
+#   pip install -r gateway/requirements.txt
+#
+# O replay (pasta replay/) precisa, a mais, de:
+#   pip install numpy==2.5.2 matplotlib==3.11.2 ziglang==0.16.0
+
+bleak==3.0.2        # Bluetooth LE (gateway.py e ponte.py)
+Flask==3.1.3        # painel web
+Werkzeug==3.1.9     # hash da senha do painel
+requests==2.34.2    # Telegram e a entrega da ponte ao servidor
+pyserial==3.5       # terminal serial da placa (terminal_placa.py)
+waitress==3.0.2     # servidor web do servidor.py
+segno==1.6.6        # QR code do bot no painel (sem ela, o painel mostra so o link)

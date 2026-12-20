@@ -1,0 +1,59 @@
+# --- Segredos e dados pessoais: nunca vao para o repositorio ---
+segredos.py
+secrets.py
+gateway/dados/
+gateway/logs/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+detector-servidor.zip
+
+# --- ModusToolbox: baixado ou gerado ---
+# Bibliotecas (make getlibs) e codigo gerado pelo Bluetooth Configurator.
+mtb_shared/
+firmware/libs/
+firmware/GeneratedSource/
+firmware/build/
+*.lock
+.mtbqueryapi
+library-manager.log
+.ninja_log
+.ninja_lock
+.ninja_deps
+
+# --- Eclipse e VS Code ---
+.metadata/
+.settings/
+.cproject
+.project
+.mtbLaunchConfigs/
+.vscode/
+*.code-workspace
+openocd.tcl
+
+# --- Saidas de build ---
+*.elf
+*.hex
+*.map
+*.bin
+*.lst
+# O firmware de comparacao do consumo e referencia, nao saida de build.
+!medicao/baseline/baseline.hex
+
+# --- Python ---
+__pycache__/
+*.pyc
+# Ambiente criado pelo iniciar.ps1
+.venv/
+replay/nucleo_queda.dll
+replay/nucleo_queda.lib
+replay/nucleo_queda.pdb
+*.npz
+
+# --- Sistema ---
+Thumbs.db
+[Dd]esktop.ini
+.DS_Store
+*.bak
+*~

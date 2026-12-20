@@ -1,0 +1,13 @@
+# Caddy na frente do servidor.py: recebe a internet nas portas 80 e 443, obtem e
+# renova sozinho o certificado HTTPS e repassa tudo ao servidor, que so escuta em
+# 127.0.0.1:8000. O instalar.sh troca DOMINIO pelo nome informado (ou pelos nomes,
+# separados por virgula).
+#
+# Sem dominio proprio, serve o IP da VPS com tracos e ".sslip.io" no fim, como
+# 203-0-113-9.sslip.io: esse nome aponta para o proprio IP.
+
+DOMINIO {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 127.0.0.1:8000
+}
